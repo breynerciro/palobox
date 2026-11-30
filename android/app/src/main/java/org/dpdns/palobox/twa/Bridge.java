@@ -23,7 +23,7 @@ final class Bridge {
     public String token() { return PushService.token(app); }
 
     /** Nombre del equipo para la lista de dispositivos: el que le puso su dueño en Ajustes (el mismo que muestra
-     *  Spotify, como «Sala»), o el modelo. */
+     *  Spotify, como «CiroTV»), o el modelo. */
     @JavascriptInterface
     public String name() {
         String n = android.provider.Settings.Global.getString(app.getContentResolver(), "device_name");
