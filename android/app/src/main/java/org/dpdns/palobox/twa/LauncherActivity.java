@@ -87,13 +87,8 @@ public class LauncherActivity extends Activity {
     // mientras el sistema puede volver a darle play: van directo a la sesión, por un solo camino.
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
-        int k = e.getKeyCode();
-        if (k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN) { // en el televisor: canal = canción
-            // Solo la primera pulsación: dejar el botón oprimido no se salta media cola.
-            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) Web.command(k == KeyEvent.KEYCODE_CHANNEL_UP ? "next" : "prev", 0);
-            return true;
-        }
-        if (!KeyEvent.isMediaSessionKey(k)) return super.dispatchKeyEvent(e);
+        if (ChannelKeys.handle(e)) return true; // en el televisor: canal = canción
+        if (!KeyEvent.isMediaSessionKey(e.getKeyCode())) return super.dispatchKeyEvent(e);
         Player.get(this).session.getController().dispatchMediaButtonEvent(e);
         return true;
     }

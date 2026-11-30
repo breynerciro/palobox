@@ -2,6 +2,7 @@
 <resources>
     <color name="bg">#090D16</color>
     <string name="app_name">PaloBox</string>
+    <string name="channel_keys">Con PaloBox sonando, los botones de canal del control cambian de canción. Solo mira esas dos teclas; con la música apagada siguen cambiando de canal.</string>
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
