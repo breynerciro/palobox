@@ -35,10 +35,8 @@ CREATE TABLE IF NOT EXISTS logins(at INTEGER NOT NULL, name TEXT NOT NULL, ok IN
 
 // Open crea las carpetas internas de data/.palobox y abre la base con el esquema al día.
 func Open(data string) (*sql.DB, error) {
-	for _, d := range []string{"tmp", "thumbs"} {
-		if err := os.MkdirAll(filepath.Join(data, ".palobox", d), 0o755); err != nil {
-			return nil, err
-		}
+	if err := os.MkdirAll(filepath.Join(data, ".palobox", "thumbs"), 0o755); err != nil {
+		return nil, err
 	}
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(data, ".palobox", "db.sqlite")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
 	if err != nil {

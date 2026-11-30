@@ -11,7 +11,6 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
-import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -23,11 +22,9 @@ import android.window.OnBackInvokedDispatcher;
  * él la música, mientras PlaybackService mantenga el proceso.
  */
 public class LauncherActivity extends Activity {
-    private static final int PICK = 1;
     static final String WAKE = "despertar"; // abierta por un push en el televisor: enciende la pantalla
     private WebView web;
     private FrameLayout root;
-    private ValueCallback<Uri[]> picked;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -44,22 +41,7 @@ public class LauncherActivity extends Activity {
             return WindowInsets.CONSUMED;
         });
         setContentView(root);
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                if (picked != null) picked.onReceiveValue(null);
-                picked = cb;
-                Intent i = p.createIntent();
-                if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                try {
-                    startActivityForResult(i, PICK);
-                } catch (Exception e) {
-                    picked = null;
-                    return false;
-                }
-                return true;
-            }
-        });
+        web.setWebChromeClient(new WebChromeClient());
         web.setDownloadListener((url, agent, disposition, mime, length) -> {
             String name = URLUtil.guessFileName(url, disposition, mime);
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url))
@@ -108,21 +90,6 @@ public class LauncherActivity extends Activity {
         if (!KeyEvent.isMediaSessionKey(e.getKeyCode())) return super.dispatchKeyEvent(e);
         Player.get(this).session.getController().dispatchMediaButtonEvent(e);
         return true;
-    }
-
-    @Override
-    protected void onActivityResult(int req, int code, Intent data) {
-        super.onActivityResult(req, code, data);
-        if (req != PICK || picked == null) return;
-        Uri[] got = null;
-        if (code == RESULT_OK && data != null) {
-            if (data.getClipData() != null) {
-                got = new Uri[data.getClipData().getItemCount()];
-                for (int k = 0; k < got.length; k++) got[k] = data.getClipData().getItemAt(k).getUri();
-            } else if (data.getData() != null) got = new Uri[]{data.getData()};
-        }
-        picked.onReceiveValue(got);
-        picked = null;
     }
 
     @Override

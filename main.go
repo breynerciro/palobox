@@ -207,7 +207,7 @@ func main() {
 	}
 	go a.music.Sync() // el primer recorrido de una biblioteca grande tarda: que empiece antes de la primera visita
 	log.Println("escuchando en :8080, datos en", data)
-	// Sin ReadTimeout ni WriteTimeout: hay subidas grandes y reproducción de audio y video.
+	// Sin ReadTimeout ni WriteTimeout: el audio y los flujos del jam duran lo que dure la música.
 	srv := &http.Server{Addr: ":8080", Handler: a.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	log.Fatal(srv.ListenAndServe())
 }
