@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Solo teclas: no lee la pantalla ni recibe eventos de otras apps (sin accessibilityEventTypes). -->
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityFlags="flagRequestFilterKeyEvents"
-    android:canRequestFilterKeyEvents="true"
-    android:description="@string/channel_keys" />
