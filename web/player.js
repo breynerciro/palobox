@@ -758,7 +758,7 @@ document.addEventListener('keydown', (e) => {
   const onSeek = tv && e.target.matches?.('#seek, #np-seek') && (e.key === 'ArrowRight' || e.key === 'ArrowLeft');
   if (pos < 0 || e.ctrlKey || e.metaKey || e.altKey || (tv ? !onSeek : e.target.closest?.('input, textarea, select'))) return;
   if (onSeek) e.preventDefault();
-  if (document.querySelector('dialog[open]:not(#np)')) return; // el visor de fotos y los menús usan las mismas teclas
+  if (document.querySelector('dialog[open]:not(#np)')) return; // los menús usan las mismas teclas
   if (e.key === ' ' && !e.target.closest?.('button, a')) { e.preventDefault(); toggle(); }
   else if (e.key === 'ArrowRight') e.shiftKey ? next() : seekTo((room ? roomTime() : deck ? deckTime() : resume) + 5);
   else if (e.key === 'ArrowLeft') e.shiftKey ? prev() : seekTo((room ? roomTime() : deck ? deckTime() : resume) - 5);

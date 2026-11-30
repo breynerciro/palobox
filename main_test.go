@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -13,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 type client struct {
@@ -25,9 +23,6 @@ type client struct {
 func (c client) do(method, path string, body []byte) (int, map[string]any, []byte) {
 	c.t.Helper()
 	req, _ := http.NewRequest(method, c.base+path, bytes.NewReader(body))
-	if method == "PATCH" {
-		req.Header.Set("X-Chunk-CRC32", fmt.Sprintf("%08x", crc32.ChecksumIEEE(body)))
-	}
 	res, err := c.c.Do(req)
 	if err != nil {
 		c.t.Fatal(err)
@@ -44,36 +39,6 @@ func (c client) login(name, pass string) int {
 	return code
 }
 
-// upload sube data en trozos de 4 bytes (uploads.Chunk = 4 en el setup), del último al primero, simula un corte antes del
-// primero y devuelve la respuesta final.
-func (c client) upload(kind, dir, name string, data []byte, mtime int64) map[string]any {
-	c.t.Helper()
-	meta, _ := json.Marshal(map[string]any{"kind": kind, "dir": dir, "name": name, "size": len(data), "mtime": mtime})
-	code, m, raw := c.do("POST", "/api/uploads", meta)
-	if code != 200 {
-		c.t.Fatalf("inicio de subida: %d %s", code, raw)
-	}
-	if m["done"] == true {
-		return m
-	}
-	id := m["id"].(string)
-	n := len(m["missing"].([]any))
-	for i := n - 1; i >= 1; i-- {
-		if code, m, raw = c.do("PATCH", fmt.Sprintf("/api/uploads/%s?chunk=%d", id, i), data[i*4:min(len(data), i*4+4)]); code != 200 || m["done"] != false {
-			c.t.Fatalf("trozo %d: %d %s", i, code, raw)
-		}
-	}
-	// Al "reconectar", el servidor dice que solo falta el primero.
-	if _, m, raw = c.do("POST", "/api/uploads", meta); fmt.Sprint(m["missing"]) != "[0]" {
-		c.t.Fatalf("reanudar: %s", raw)
-	}
-	code, m, raw = c.do("PATCH", "/api/uploads/"+id+"?chunk=0", data[:min(len(data), 4)])
-	if code != 200 || m["done"] != true {
-		c.t.Fatalf("último trozo: %d %s", code, raw)
-	}
-	return m
-}
-
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
 func TestFlujo(t *testing.T) {
@@ -82,13 +47,12 @@ func TestFlujo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.uploads.Chunk = 4 // lo que asume client.upload
 	for _, n := range []string{"ana", "luis"} {
 		if err := a.auth.AddUser(n, "clave-segura"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if a.auth.AddUser("../x", "clave-segura") == nil || a.auth.AddUser("ana", "corta") == nil || a.auth.AddUser("media", "clave-segura") == nil {
+	if a.auth.AddUser("../x", "clave-segura") == nil || a.auth.AddUser("ana", "corta") == nil {
 		t.Fatal("debe rechazar usuario o contraseña inválidos")
 	}
 	srv := httptest.NewServer(a.routes())
@@ -99,7 +63,7 @@ func TestFlujo(t *testing.T) {
 	}
 	ana, luis := newClient(), newClient()
 
-	if code, _, _ := ana.do("GET", "/api/photos", nil); code != 401 {
+	if code, _, _ := ana.do("GET", "/api/music", nil); code != 401 {
 		t.Fatalf("sin sesión debe dar 401, dio %d", code)
 	}
 	if ana.login("ana", "incorrecta") != 401 || ana.login("ana", "clave-segura") != 200 || luis.login("luis", "clave-segura") != 200 {
@@ -125,71 +89,7 @@ func TestFlujo(t *testing.T) {
 		}
 	}
 
-	// Foto: se guarda byte a byte en fotos/AAAA/MM según su fecha.
-	foto := []byte("contenido-original-de-la-foto")
-	mtime := time.Date(2026, 3, 9, 12, 0, 0, 0, time.Local)
-	if m := ana.upload("photo", "", "IMG_1.heic", foto, mtime.UnixMilli()); m["dup"] == true {
-		t.Fatal("la primera subida no es duplicado")
-	}
-	got, err := os.ReadFile(filepath.Join(data, "ana", "fotos", "2026", "03", "IMG_1.heic"))
-	if err != nil || !bytes.Equal(got, foto) {
-		t.Fatalf("el original no quedó idéntico: %v", err)
-	}
-
-	// Duplicados: mismo nombre y tamaño (antes de subir) o mismo contenido (al terminar).
-	if m := ana.upload("photo", "", "IMG_1.heic", foto, 1); m["dup"] != true {
-		t.Fatal("mismo nombre y tamaño debe ser duplicado")
-	}
-	if m := ana.upload("photo", "", "otra.heic", foto, 1); m["dup"] != true {
-		t.Fatal("mismo contenido debe ser duplicado")
-	}
-	_, _, raw = ana.do("GET", "/api/photos", nil)
-	var list []map[string]any
-	json.Unmarshal(raw, &list)
-	if len(list) != 1 {
-		t.Fatalf("debe haber 1 foto, hay %d", len(list))
-	}
-	id := strings.TrimSuffix(string(mustJSON(list[0]["id"])), "\n")
-	if _, _, raw := ana.do("GET", "/api/photos/"+id+"/o", nil); !bytes.Equal(raw, foto) {
-		t.Fatal("la descarga del original no coincide")
-	}
-
-	// Aislamiento entre usuarios.
-	if code, _, _ := luis.do("GET", "/api/photos/"+id+"/o", nil); code != 404 {
-		t.Fatalf("otro usuario no debe ver la foto: %d", code)
-	}
-	if code, _, _ := luis.do("DELETE", "/api/photos/"+id, nil); code != 404 {
-		t.Fatalf("otro usuario no debe borrar la foto: %d", code)
-	}
-
-	if code, _, _ := ana.do("POST", "/api/uploads", []byte(`{"kind":"photo","name":"virus.exe","size":5}`)); code != 400 {
-		t.Fatalf("extensión no soportada debe dar 400: %d", code)
-	}
-
-	// Archivos: las rutas con ".." no salen de la carpeta del usuario, y nunca se sobrescribe.
-	ana.upload("file", "../../luis/archivos", "nota.txt", []byte("hola"), 1)
-	ana.upload("file", "../../luis/archivos", "nota.txt", []byte("otro"), 2)
-	base := filepath.Join(data, "ana", "archivos", "luis", "archivos")
-	if b, _ := os.ReadFile(filepath.Join(base, "nota.txt")); string(b) != "hola" {
-		t.Fatal("el archivo debe quedar dentro de la carpeta de ana")
-	}
-	if b, _ := os.ReadFile(filepath.Join(base, "nota (1).txt")); string(b) != "otro" {
-		t.Fatal("un nombre repetido no debe sobrescribir")
-	}
-	if _, err := os.Stat(filepath.Join(data, "luis", "archivos", "nota.txt")); err == nil {
-		t.Fatal("escribió en la carpeta de otro usuario")
-	}
-	if _, _, raw := ana.do("GET", "/api/files/raw?path=luis/archivos/nota.txt", nil); string(raw) != "hola" {
-		t.Fatal("descarga de archivo")
-	}
-	if code, _, _ := ana.do("GET", "/api/files/raw?path=../../.palobox/db.sqlite", nil); code != 404 {
-		t.Fatalf("no debe poder leer fuera de su carpeta: %d", code)
-	}
-	if code, _, _ := ana.do("DELETE", "/api/files?path=..", nil); code != 400 {
-		t.Fatalf("no debe poder borrar la raíz: %d", code)
-	}
-
-	// Música y películas: biblioteca compartida, de solo lectura y solo audio/video.
+	// Música: biblioteca compartida, de solo lectura y solo audio.
 	disco := filepath.Join(data, "media", "musica", "Artista")
 	os.MkdirAll(disco, 0o755)
 	os.WriteFile(filepath.Join(disco, "cancion.mp3"), []byte("0123456789"), 0o644)
@@ -205,23 +105,6 @@ func TestFlujo(t *testing.T) {
 		if code, _, _ := ana.do("GET", "/api/media/thumb?"+q, nil); code != 404 {
 			t.Fatalf("portada %s debe dar 404, dio %d", q, code)
 		}
-	}
-
-	// Borrar la foto elimina el archivo.
-	if code, _, _ := ana.do("DELETE", "/api/photos/"+id, nil); code != 200 {
-		t.Fatalf("borrar foto: %d", code)
-	}
-	if _, err := os.Stat(filepath.Join(data, "ana", "fotos", "2026", "03", "IMG_1.heic")); err == nil {
-		t.Fatal("el archivo debía borrarse")
-	}
-	// SQLite puede reutilizar el id de la foto borrada: la huella de la URL debe cambiar igual.
-	oldV := list[0]["v"]
-	ana.upload("photo", "", "IMG_2.heic", []byte("otra foto, otro contenido"), 1)
-	_, _, raw = ana.do("GET", "/api/photos", nil)
-	list = nil
-	json.Unmarshal(raw, &list)
-	if len(list) != 1 || list[0]["v"] == "" || list[0]["v"] == oldV {
-		t.Fatalf("la foto nueva debe tener otra huella: antes %v, ahora %s", oldV, raw)
 	}
 
 	ana.do("POST", "/api/logout", nil)
@@ -302,8 +185,8 @@ func TestAdminControl(t *testing.T) {
 	}
 
 	// Crear usuarios: el administrador no pone la contraseña, recibe una invitación de un solo uso.
-	create := func(name string, musicOnly bool) (int, string) {
-		code, m, _ := ana.do("POST", "/api/admin/users", mustJSON(map[string]any{"name": name, "musicOnly": musicOnly}))
+	create := func(name string) (int, string) {
+		code, m, _ := ana.do("POST", "/api/admin/users", mustJSON(map[string]string{"name": name}))
 		tok, _ := m["token"].(string)
 		return code, tok
 	}
@@ -311,11 +194,11 @@ func TestAdminControl(t *testing.T) {
 		code, _, _ := c.do("POST", "/api/invite", mustJSON(map[string]string{"token": token, "pass": pass}))
 		return code
 	}
-	code, invite := create("pepe", false)
-	if c2, _ := create("pepe", false); code != 200 || len(invite) != 64 || c2 != 409 {
+	code, invite := create("pepe")
+	if c2, _ := create("pepe"); code != 200 || len(invite) != 64 || c2 != 409 {
 		t.Fatal("crear usuario")
 	}
-	if c, _ := create("../x", false); c != 400 {
+	if c, _ := create("../x"); c != 400 {
 		t.Fatal("nombre inválido")
 	}
 	// Sin usar la invitación la cuenta no abre con ninguna clave, ni vacía.
@@ -335,34 +218,6 @@ func TestAdminControl(t *testing.T) {
 	if c, _, _ := pepe.do("GET", "/api/invite?token="+invite, nil); c != 404 {
 		t.Fatal("la invitación usada ya no existe")
 	}
-
-	// Cuenta de solo Música: entra a la música pero no a fotos, archivos ni subidas, ni pidiéndolos a mano.
-	inv := newClient()
-	if code, tok := create("invitado", true); code != 200 || accept(inv, tok, "clave-invitado") != 200 {
-		t.Fatal("crear invitado")
-	}
-	if _, m, _ := inv.do("GET", "/api/me", nil); m["musicOnly"] != true {
-		t.Fatalf("invitado: %v", m)
-	}
-	for _, r := range [][2]string{{"GET", "/api/photos"}, {"GET", "/api/files"}, {"POST", "/api/uploads"}, {"POST", "/api/files/mkdir"}, {"DELETE", "/api/files?path=x"}} {
-		if code, _, _ := inv.do(r[0], r[1], []byte(`{}`)); code != 403 {
-			t.Fatalf("%s %s con cuenta de solo música: %d", r[0], r[1], code)
-		}
-	}
-	if code, _, _ := inv.do("GET", "/api/music", nil); code != 200 {
-		t.Fatalf("la música sí debe abrirle: %d", code)
-	}
-	// Con acceso completo vuelve a entrar; al administrador no se le puede limitar.
-	if put("/api/admin/users/invitado/access", map[string]bool{"musicOnly": false}) != 200 {
-		t.Fatal("dar acceso completo")
-	}
-	if code, _, _ := inv.do("GET", "/api/photos", nil); code != 200 {
-		t.Fatalf("con acceso completo debe ver sus fotos: %d", code)
-	}
-	if put("/api/admin/users/ana/access", map[string]bool{"musicOnly": true}) != 400 {
-		t.Fatal("al administrador no se le limita")
-	}
-	inv.do("POST", "/api/logout", nil)
 
 	// Tope de canciones: con la biblioteca llena solo el administrador puede pedir descargas.
 	a.music.Max = 1
@@ -386,7 +241,7 @@ func TestAdminControl(t *testing.T) {
 			current++
 		}
 	}
-	if len(ss) != 3 || current != 1 || len(ls) != 7 || m["failed24h"].(float64) != 3 || m["music"] == nil {
+	if len(ss) != 3 || current != 1 || len(ls) != 6 || m["failed24h"].(float64) != 3 || m["music"] == nil {
 		t.Fatalf("panel: %s", raw)
 	}
 
@@ -441,21 +296,13 @@ func TestAdminControl(t *testing.T) {
 		t.Fatal("cerrar las sesiones de un usuario")
 	}
 
-	// Borrar: sin files la carpeta queda; con files=1 se va. Al admin no se le borra.
-	for _, n := range []string{"pepe", "luis"} {
-		os.MkdirAll(filepath.Join(data, n, "archivos"), 0o755)
-	}
+	// Borrar no toca el disco, ni con el ?files=1 de versiones anteriores (ahí pueden seguir las fotos de la app de antes).
+	os.MkdirAll(filepath.Join(data, "pepe", "fotos"), 0o755)
 	if code, _, _ := ana.do("DELETE", "/api/admin/users/pepe?files=1", nil); code != 200 || pepe.login("pepe", "nueva-clave") != 401 {
 		t.Fatal("borrar usuario")
 	}
-	if _, err := os.Stat(filepath.Join(data, "pepe")); !os.IsNotExist(err) {
-		t.Fatal("con files=1 la carpeta debe borrarse")
-	}
-	if code, _, _ := ana.do("DELETE", "/api/admin/users/luis", nil); code != 200 {
-		t.Fatal("borrar sin archivos")
-	}
-	if _, err := os.Stat(filepath.Join(data, "luis", "archivos")); err != nil {
-		t.Fatal("sin files la carpeta debe quedar")
+	if _, err := os.Stat(filepath.Join(data, "pepe", "fotos")); err != nil {
+		t.Fatal("borrar un usuario no debe borrar nada del disco")
 	}
 	if code, _, _ := ana.do("DELETE", "/api/admin/users/ana", nil); code != 400 {
 		t.Fatal("el admin no se puede borrar")

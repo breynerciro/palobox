@@ -35,7 +35,7 @@ const C = track(1, 'Biya', 'Otro', 'Disco');
 const json = (r) => r.json();
 
 const off = await import('../web/offline.js');
-await off.login({ name: 'ana', musicOnly: true });
+await off.login({ name: 'ana' });
 
 test('cuenta los cuadros de un audio limpio y salta lo que no es cuadro', () => {
   assert.equal(off.countFrames(aac(5)), 5);
@@ -56,7 +56,6 @@ test('descarga, lista y responde como el servidor solo con lo descargado', async
   assert.deepEqual(al.tracks.map((t) => t.num), [1, 2]);
   assert.equal(off.handle('/api/music/album?path=nada').status, 404);
   assert.equal(off.handle('/api/music/likes', { method: 'POST' }).status, 503); // los cambios necesitan conexión
-  assert.equal(off.handle('/api/photos').status, 503);
   const [x] = await off.blobs([A.path]);
   assert.equal(x.blob.size, 3 * 384);
   assert.ok(Math.abs(x.secs - 3 * 1024 / 44100) < 1e-9);
@@ -120,13 +119,13 @@ test('entra sin conexión quien inició sesión, pero no si pasó demasiado tiem
   disk.set(KEY, JSON.stringify({ ...JSON.parse(disk.get(KEY)), seen: Date.now() - 31 * 24 * 3600 * 1000 }));
   const old = await import('../web/offline.js?vencida');
   assert.equal(old.saved(), null);
-  await off.login({ name: 'beto', musicOnly: true }); // otro usuario en el mismo celular: no hereda las descargas
+  await off.login({ name: 'beto' }); // otro usuario en el mismo celular: no hereda las descargas
   assert.equal(off.count(), 0);
   assert.equal(off.saved().name, 'beto');
 });
 
 test('lo guardado con un formato anterior se descarta y la cuenta sigue', async () => {
-  disk.set(KEY, JSON.stringify({ v: 1, user: 'ana', musicOnly: true, tracks: { x: {} } }));
+  disk.set(KEY, JSON.stringify({ v: 1, user: 'ana', tracks: { x: {} } }));
   const v1 = await import('../web/offline.js?anterior');
   assert.equal(v1.count(), 0);
   assert.equal(JSON.parse(disk.get(KEY)).user, 'ana');

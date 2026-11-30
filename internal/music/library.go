@@ -45,7 +45,6 @@ type Library struct {
 	// Para el panel de administrador, legibles sin esperar a idxMu.
 	scanning atomic.Bool
 	scanned  atomic.Int64 // fin del último recorrido completo, en segundos
-	removed  atomic.Int64 // canciones duplicadas borradas desde que arrancó la app
 }
 
 // Full dice si la biblioteca ya llegó a su tope de canciones.
@@ -62,7 +61,7 @@ func (l *Library) Status() (map[string]any, error) {
 	err := l.DB.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT album_dir), COUNT(DISTINCT artist_dir), COALESCE(SUM(dur), 0), COALESCE(SUM(size), 0) FROM tracks`).
 		Scan(&tracks, &albums, &artists, &secs, &bytes)
 	return map[string]any{"max": l.Max, "tracks": tracks, "albums": albums, "artists": artists, "seconds": int64(secs), "bytes": bytes,
-		"scanning": l.scanning.Load(), "scanned": l.scanned.Load(), "removed": l.removed.Load()}, err
+		"scanning": l.scanning.Load(), "scanned": l.scanned.Load()}, err
 }
 
 // Reindex fuerza un recorrido del disco sin esperar el intervalo entre recorridos.

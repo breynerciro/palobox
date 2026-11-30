@@ -70,7 +70,7 @@ if (tv) {
     if (open.length < depth()) return history.back(); // entrada de un diálogo que ya no está (cerró y navegó)
     for (const d of open.slice(depth())) d.close();
   });
-  const ZONES = '#me-btn, .topbar, #view, #player, #tabs, #mtabs, #toast, #upbar'; // fuera de ellas (un diálogo) todo es una sola zona
+  const ZONES = '#me-btn, .topbar, #view, #player, #mtabs, #toast'; // fuera de ellas (un diálogo) todo es una sola zona
   const SEL = 'a[href], button, input, select, textarea, [tabindex]';
   const sized = (r) => r.width > 1 && r.height > 1; // deja por fuera lo que solo existe para el lector de pantalla
   const usable = (n) => !n.disabled && n.tabIndex >= 0 && !n.closest('[inert]') && n.checkVisibility({ visibilityProperty: true });
@@ -105,7 +105,7 @@ if (tv) {
     const at = document.activeElement;
     const field = at?.matches('input:not([type=checkbox], [type=radio], [type=button], [type=submit]), textarea, select');
     const x = AXIS[e.key][0] === 'x';
-    if (x && (field || at?.closest('#viewer'))) return; // izquierda y derecha: deslizador, texto y pasar de foto
+    if (x && field) return; // izquierda y derecha: deslizador y texto
     const root = [...document.querySelectorAll('dialog[open]')].findLast((d) => d.matches(':modal')) ?? document;
     const all = [...root.querySelectorAll(SEL)].filter((n) => n !== at && usable(n));
     const rects = all.map((n) => n.getBoundingClientRect());

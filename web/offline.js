@@ -1,5 +1,5 @@
-// Modo sin conexión (todas las cuentas): descargar música al celular y usar la app sin servidor. Sin conexión toda
-// cuenta queda como de solo música: Fotos, Archivos y Administración necesitan el servidor.
+// Modo sin conexión (todas las cuentas): descargar música al celular y usar la app sin servidor. Sin conexión no hay
+// Administración: necesita el servidor.
 //
 // - El audio se guarda ya «limpio» (/api/music/offline: solo cuadros AAC con cabecera ADTS, sin etiquetas) en la caché del
 //   navegador. Así varias canciones se unen una tras otra en un solo audio (player.js), que es lo que deja pasar
@@ -87,7 +87,7 @@ export const bytes = () => Object.values(state.tracks).reduce((n, x) => n + x.by
 // saved: el usuario que puede entrar sin conexión en este celular: el último que inició sesión, como cuenta de
 // solo música. Entra aunque todavía no haya bajado nada; verá la biblioteca vacía.
 // Como la cuenta no se puede comprobar sin servidor, solo vale un tiempo desde la última vez que sí se comprobó.
-export const saved = () => (state.user && enabled() && Date.now() - state.seen < MAX_AWAY ? { name: state.user, admin: false, musicOnly: true } : null);
+export const saved = () => (state.user && enabled() && Date.now() - state.seen < MAX_AWAY ? { name: state.user, admin: false } : null);
 // tracks: todo lo descargado, ordenado por artista, álbum y número de pista (la playlist «Canciones descargadas»).
 export const tracks = () => all().sort((a, b) => (a.artistPath || '').localeCompare(b.artistPath || '', 'es') || (a.albumPath || '').localeCompare(b.albumPath || '', 'es') || a.num - b.num);
 export function enter() {

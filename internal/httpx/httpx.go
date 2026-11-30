@@ -17,10 +17,9 @@ import (
 
 // User es el usuario de la sesión, ya verificado por auth.
 type User struct {
-	ID        int64
-	Name      string
-	Admin     bool
-	MusicOnly bool // cuenta de invitado: solo entra a Música, sin fotos ni archivos propios
+	ID    int64
+	Name  string
+	Admin bool
 }
 
 // Handler atiende una petición autenticada; el error lo traduce Fail.
@@ -125,6 +124,3 @@ func Fail(w http.ResponseWriter, err error) {
 
 // Safe une rel bajo base sin dejar salir de base: limpiar "/"+rel elimina todos los "..".
 func Safe(base, rel string) string { return filepath.Join(base, filepath.Clean("/"+rel)) }
-
-// UserDir es la carpeta sub del usuario dentro de los datos: <data>/<usuario>/<sub>.
-func UserDir(data string, u User, sub string) string { return filepath.Join(data, u.Name, sub) }

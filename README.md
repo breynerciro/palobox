@@ -1,19 +1,15 @@
 # PaloBox
 
-Tu nube personal en un solo binario: fotos, videos, archivos y música, servidos desde tu
-propio servidor y con una interfaz web que se instala en el celular como app (PWA).
+Tu propio servicio de streaming de música en un solo binario: la biblioteca vive en tu servidor y se
+escucha desde una interfaz web que se instala en el celular como app (PWA).
 
-- **Fotos y videos**: subidas grandes por partes, organizadas por fecha de captura, con
-  miniaturas (incluye HEIC).
-- **Archivos**: una carpeta privada por usuario.
 - **Música**: biblioteca compartida con álbumes, artistas, búsqueda, favoritos, listas y cola
   de reproducción.
 - **Dispositivos y jam**: eliges en cuál de tus dispositivos suena y lo controlas desde otro, o abres
   un jam para que otras personas escuchen lo mismo a la vez y manejen la cola contigo.
 - **Sin conexión** (todas las cuentas): descargas álbumes, playlists o canciones al celular y la app abre
-  y reproduce sin servidor, con las mismas pantallas armadas solo con lo descargado. Sin conexión toda cuenta
-  queda como de solo música: Fotos, Archivos y Administración vuelven con la red, y una subida en curso espera y
-  sigue sola. Jam, elegir dispositivo, descargar de Spotify y los cambios (me gusta, playlists) necesitan conexión.
+  y reproduce sin servidor, con las mismas pantallas armadas solo con lo descargado. Administración vuelve
+  con la red. Jam, elegir dispositivo, descargar de Spotify y los cambios (me gusta, playlists) necesitan conexión.
 - **Descargas de Spotify** (opcional): pegas un enlace y un servicio aparte lo baja con
   [spotDL](https://github.com/spotDL/spotify-downloader). Ver [`spotdl/README.md`](spotdl/README.md).
 
@@ -47,8 +43,8 @@ La app queda en `http://127.0.0.1:8080`. El mismo comando `adduser` crea más us
 cambia la contraseña a uno que ya existe.
 
 Desde el panel de administración también se crean usuarios: la app genera un enlace de un solo uso para que
-cada persona defina su propia contraseña (sirve igual para una contraseña olvidada). Ahí se elige su nivel: **acceso completo**
-(fotos, archivos y música) o **solo música**, para invitados que escuchan y ayudan a llenar la biblioteca.
+cada persona defina su propia contraseña (sirve igual para una contraseña olvidada). Todas las cuentas son iguales:
+escuchan, arman playlists y piden descargas; solo el administrador ve el panel.
 
 ### Acceso desde otros dispositivos
 
@@ -103,7 +99,6 @@ Variables de `.env`, todas opcionales:
 Dentro de la carpeta de datos:
 
 ```
-<usuario>/          archivos y fotos de cada usuario
 media/musica/       biblioteca de música, compartida
 .palobox/           base de datos, miniaturas y temporales
 ```

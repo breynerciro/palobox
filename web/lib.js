@@ -44,7 +44,6 @@ export const plural = (n, one, many) => `${n.toLocaleString('es-CO')} ${n === 1 
 // clock: 3:07 para una pista; fmtLong: «1 h 12 min» para un álbum entero.
 export const clock = (s) => (isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 export const fmtLong = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
-export const join = (...parts) => parts.filter(Boolean).join('/');
 export const joinText = (...parts) => parts.filter(Boolean).join(' · ');
 
 // Imagen con aparición suave; si no carga, se queda el ícono de respaldo que hay debajo.
@@ -55,22 +54,7 @@ export function lazyImg(src, alt = '') {
   return img;
 }
 
-const EXT = {
-  image: /\.(jpe?g|png|heic|heif|gif|webp|avif|dng|tiff?)$/i,
-  video: /\.(mov|mp4|m4v|webm|mkv|avi|3gp)$/i,
-  audio: /\.(mp3|m4a|aac|flac|wav|ogg|opus)$/i,
-  doc: /\.(pdf|docx?|xlsx?|pptx?|txt|md|csv|odt|ods|pages|numbers|key)$/i,
-};
-export function fileType(name) {
-  for (const [t, re] of Object.entries(EXT)) if (re.test(name)) return t;
-  return 'other';
-}
-const TYPE_ICON = { folder: 'folder', image: 'image', video: 'film', audio: 'music', doc: 'file-text', other: 'file' };
-export function typeBadge(t) {
-  return el('span', { className: 'type', style: `--tc: ${t === 'other' ? 'var(--muted)' : `var(--t-${t})`}` }, icon(TYPE_ICON[t]));
-}
-
-// Avisos (éxito y errores; el progreso de subida tiene su propia píldora en uploads.js)
+// Avisos (éxito y errores)
 
 let toastTimer;
 // action: { label, run } muestra un botón en el aviso (p. ej. «Actualizar»).
@@ -92,10 +76,9 @@ $('#toast-close').onclick = () => ($('#toast').hidden = true);
 // Diálogo de confirmación o nombre (reemplaza confirm/prompt del navegador)
 
 // input: valor inicial del campo (null = sin campo); label y type para pedir algo distinto de un nombre (p. ej. una contraseña).
-// choices: opciones excluyentes [{ value, label, hint }] (la primera viene elegida); con ellas se devuelve { text, choice }.
 // act: lo que hace el botón principal dentro del propio toque (copiar o compartir exigen el gesto del usuario); con él
 // el campo es de solo lectura, para mostrar algo que se va a copiar.
-export function ask({ heading, text = '', input = null, ok = 'Aceptar', danger = false, cancel = 'Cancelar', label = 'Nombre', type = 'text', choices = null, act = null }) {
+export function ask({ heading, text = '', input = null, ok = 'Aceptar', danger = false, cancel = 'Cancelar', label = 'Nombre', type = 'text', act = null }) {
   const d = $('#ask');
   $('#ask-title').textContent = heading;
   $('#ask-text').textContent = text;
@@ -109,13 +92,6 @@ export function ask({ heading, text = '', input = null, ok = 'Aceptar', danger =
   inp.readOnly = !!act;
   $('#ask-ok').onclick = act ? () => act(inp.value) : null;
   $('#ask-label').textContent = label;
-  const group = $('#ask-choice');
-  group.hidden = !choices;
-  group.setAttribute('aria-label', choices ? 'Tipo de acceso' : '');
-  group.replaceChildren(...(choices ?? []).map((c, i) => {
-    const radio = el('input', { type: 'radio', name: 'ask-choice', value: c.value, checked: i === 0 });
-    return el('label', { className: 'ask-option' }, radio, el('span', {}, el('b', { textContent: c.label }), el('small', { className: 'muted', textContent: c.hint })));
-  }));
   $('#ask-cancel').textContent = cancel;
   $('#ask-ok').textContent = ok;
   $('#ask-ok').className = `btn ${danger ? 'danger' : 'primary'}`;
@@ -125,8 +101,7 @@ export function ask({ heading, text = '', input = null, ok = 'Aceptar', danger =
   return new Promise((resolve) => {
     d.onclose = () => {
       if (d.returnValue !== 'ok') return resolve(null);
-      const text = input != null ? inp.value.trim() : true;
-      resolve(choices ? { text, choice: group.querySelector('input:checked')?.value } : text);
+      resolve(input != null ? inp.value.trim() : true);
     };
   });
 }
@@ -170,11 +145,6 @@ export function empty(iconName, heading, text, action) {
     typeof text === 'string' ? el('p', { className: 'muted', textContent: text }) : text,
     action);
 }
-export const uploadButton = () => {
-  const b = el('button', { className: 'btn primary' }, icon('upload'), 'Subir');
-  b.onclick = () => $('#add').click();
-  return b;
-};
 
 // device resume el navegador y el sistema a partir del User-Agent: «Chrome en Android».
 export function deviceName(ua) {

@@ -1,13 +1,11 @@
 // Navegación: secciones, rutas en el hash y direcciones del API de cada sección.
 
 export const TABS = {
-  fotos: { title: 'Fotos', icon: 'image' },
-  archivos: { title: 'Archivos', icon: 'folder' },
   musica: { title: 'Música', icon: 'music' },
   admin: { title: 'Administración', icon: 'activity' }, // sin pestaña: se entra por el ícono del encabezado
 };
 
-// Navegación: la ruta vive en el hash (#/archivos/Viajes/2024), así funciona "atrás"
+// Navegación: la ruta vive en el hash (#/musica/buscar), así funciona "atrás"
 
 export function route(hash = location.hash) {
   const [tab, ...rest] = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
@@ -18,7 +16,6 @@ export const go = (tab, path) => (location.hash = href(tab, path));
 
 const isLib = (tab) => tab === 'musica'; // biblioteca compartida, de solo lectura
 const q = (tab, path) => (isLib(tab) ? `lib=${tab}&` : '') + 'path=' + encodeURIComponent(path);
-export const rawUrl = (path) => '/api/files/raw?path=' + encodeURIComponent(path);
 export const thumbUrl = (tab, path) => `/api/media/thumb?${q(tab, path)}`;
 
 // Las vistas piden repintar con render(); app.js registra aquí la función que lo hace.

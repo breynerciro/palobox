@@ -1,4 +1,4 @@
-// PaloBox: fotos, videos, archivos personales y música en un solo binario.
+// PaloBox: streaming de música propio en un solo binario.
 // Este archivo solo arma las piezas de internal/ y define las rutas.
 package main
 
@@ -18,32 +18,26 @@ import (
 
 	"palobox/internal/admin"
 	"palobox/internal/auth"
-	"palobox/internal/files"
 	"palobox/internal/gemini"
 	"palobox/internal/httpx"
 	"palobox/internal/jam"
 	"palobox/internal/media"
 	"palobox/internal/module"
 	"palobox/internal/music"
-	"palobox/internal/photos"
 	"palobox/internal/push"
 	"palobox/internal/spotdl"
 	"palobox/internal/store"
-	"palobox/internal/uploads"
 )
 
 //go:embed web
 var webFS embed.FS
 
 type app struct {
-	auth    *auth.Service
-	admin   *admin.Handler
-	files   *files.Handler
-	photos  *photos.Handler
-	uploads *uploads.Handler
-	music   *music.Library
-	spotdl  *spotdl.Handler // sin Module.URL = sección desactivada
-	jam     *jam.Hub
+	auth   *auth.Service
+	admin  *admin.Handler
+	music  *music.Library
+	spotdl *spotdl.Handler // sin Module.URL = sección desactivada
+	jam    *jam.Hub
 }
 
 func open(data string) (*app, error) {
@@ -51,51 +45,34 @@ func open(data string) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Procesos pesados simultáneos (ffmpeg, vips), con cupos separados: carátulas e índice de la música (55
-	// cuentas) no pueden hacer esperar las fotos de la familia. Medido: con un cupo compartido, 30 personas
-	// abriendo álbumes llevaron la vista grande de una foto de 0,5 a 1,3 s.
-	sem, cloudSem := make(chan struct{}, 2), make(chan struct{}, 2)
-	dir := filepath.Join(data, ".palobox", "thumbs")
-	thumbs, cloudThumbs := media.Thumbs{Dir: dir, Sem: sem}, media.Thumbs{Dir: dir, Sem: cloudSem}
+	sem := make(chan struct{}, 2) // procesos pesados simultáneos (ffmpeg, vips): carátulas e índice de la música
+	thumbs := media.Thumbs{Dir: filepath.Join(data, ".palobox", "thumbs"), Sem: sem}
 	au := &auth.Service{DB: db}
 	lib := &music.Library{DB: db, Data: data, Sem: sem, Thumbs: thumbs}
 	return &app{
-		auth:    au,
-		admin:   &admin.Handler{DB: db, Data: data, Auth: au, Music: lib},
-		files:   &files.Handler{Data: data},
-		photos:  &photos.Handler{DB: db, Data: data, Thumbs: cloudThumbs},
-		uploads: uploads.New(db, data, cloudThumbs),
-		music:   lib,
-		spotdl:  &spotdl.Handler{Full: lib.Full, Playlist: lib.ImportPlaylist},
-		jam:     &jam.Hub{Lookup: lib.ByPaths, More: lib.Random, Audio: lib.OpenStream, Alive: au.Alive, DB: db},
+		auth:   au,
+		admin:  &admin.Handler{DB: db, Data: data, Auth: au, Music: lib},
+		music:  lib,
+		spotdl: &spotdl.Handler{Full: lib.Full, Playlist: lib.ImportPlaylist},
+		jam:    &jam.Hub{Lookup: lib.ByPaths, More: lib.Random, Audio: lib.OpenStream, Alive: au.Alive, DB: db},
 	}, nil
 }
 
 func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
 	auth := a.auth.Wrap
-	// cloud protege Fotos, Archivos y sus subidas: las cuentas de solo Música no entran, aunque pidan la ruta a mano.
-	cloud := func(h httpx.Handler) http.HandlerFunc {
-		return auth(func(w http.ResponseWriter, r *http.Request, u httpx.User) error {
-			if u.MusicOnly {
-				return httpx.Error(403, "Tu cuenta solo tiene acceso a Música.")
-			}
-			return h(w, r, u)
-		})
-	}
-	// Solo las listas JSON van comprimidas: el audio, los eventos y los archivos no se envuelven (ver httpx.Gzip).
+	// Solo las listas JSON van comprimidas: el audio y los eventos no se envuelven (ver httpx.Gzip).
 	zip := httpx.Gzip
 	mux.HandleFunc("POST /api/login", a.auth.Login)
 	mux.HandleFunc("POST /api/logout", a.auth.Logout)
 	mux.HandleFunc("GET /api/invite", a.auth.InviteInfo)
 	mux.HandleFunc("POST /api/invite", a.auth.Accept)
 	mux.HandleFunc("GET /api/me", auth(func(w http.ResponseWriter, r *http.Request, u httpx.User) error {
-		return httpx.WriteJSON(w, 200, map[string]any{"name": u.Name, "admin": u.Admin, "musicOnly": u.MusicOnly, "ai": a.music.Ask != nil})
+		return httpx.WriteJSON(w, 200, map[string]any{"name": u.Name, "admin": u.Admin, "ai": a.music.Ask != nil})
 	}))
 	mux.HandleFunc("GET /api/admin", zip(auth(a.admin.Stats)))
 	mux.HandleFunc("POST /api/admin/users", auth(a.admin.CreateUser))
 	mux.HandleFunc("POST /api/admin/users/{name}/invite", auth(a.admin.Invite))
-	mux.HandleFunc("PUT /api/admin/users/{name}/access", auth(a.admin.SetAccess))
 	mux.HandleFunc("PUT /api/admin/users/{name}/disabled", auth(a.admin.SetDisabled))
 	mux.HandleFunc("DELETE /api/admin/users/{name}", auth(a.admin.DeleteUser))
 	mux.HandleFunc("DELETE /api/admin/users/{name}/sessions", auth(a.admin.CloseUserSessions))
@@ -103,15 +80,6 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/music/reindex", auth(a.admin.Reindex))
 	mux.HandleFunc("GET /api/admin/genres", zip(auth(a.admin.Genres)))
 	mux.HandleFunc("GET /api/admin/spotdl", auth(a.spotdl.Health))
-	mux.HandleFunc("POST /api/uploads", cloud(a.uploads.Start))
-	mux.HandleFunc("PATCH /api/uploads/{id}", cloud(a.uploads.Part))
-	mux.HandleFunc("GET /api/photos", zip(cloud(a.photos.List)))
-	mux.HandleFunc("GET /api/photos/{id}/{v}", cloud(a.photos.Get))
-	mux.HandleFunc("DELETE /api/photos/{id}", cloud(a.photos.Delete))
-	mux.HandleFunc("GET /api/files", zip(cloud(a.files.List)))
-	mux.HandleFunc("GET /api/files/raw", cloud(a.files.Raw))
-	mux.HandleFunc("POST /api/files/mkdir", cloud(a.files.Mkdir))
-	mux.HandleFunc("DELETE /api/files", cloud(a.files.Delete))
 	mux.HandleFunc("GET /api/media/thumb", auth(a.music.Thumb))
 	mux.HandleFunc("GET /api/music", zip(auth(a.music.Lib)))
 	mux.HandleFunc("GET /api/music/catalog", auth(a.music.Catalog)) // ya viene comprimido: sin zip
@@ -197,11 +165,9 @@ func (w noStoreErrors) WriteHeader(code int) {
 }
 
 func main() {
-	// Tipos que Go no trae y que el navegador necesita para mostrar los originales.
-	for ext, t := range map[string]string{".heic": "image/heic", ".heif": "image/heif", ".avif": "image/avif", ".dng": "image/x-adobe-dng",
-		".mov": "video/quicktime", ".m4v": "video/mp4", ".mkv": "video/x-matroska", ".webmanifest": "application/manifest+json",
-		".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac",
-		".flac": "audio/flac", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/ogg"} {
+	// Tipos que Go no trae y que el navegador necesita para reproducir los originales.
+	for ext, t := range map[string]string{".webmanifest": "application/manifest+json", ".webm": "video/webm", ".mp3": "audio/mpeg",
+		".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/ogg"} {
 		mime.AddExtensionType(ext, t)
 	}
 	data := os.Getenv("DATA_DIR")

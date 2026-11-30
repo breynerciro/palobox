@@ -1,5 +1,4 @@
-// Package media genera miniaturas, lee la fecha de captura (con vips y ffmpeg) y busca
-// las portadas de la biblioteca de música.
+// Package media genera miniaturas (con vips y ffmpeg) y busca las portadas de la biblioteca de música.
 package media
 
 import (
@@ -17,7 +16,7 @@ import (
 // Thumbs genera y guarda miniaturas en Dir.
 type Thumbs struct {
 	Dir string
-	Sem chan struct{} // cupo de procesos pesados; la música y la nube tienen cada una el suyo (main.go)
+	Sem chan struct{} // cupo de procesos pesados (main.go)
 }
 
 var errNoThumb = fs.ErrNotExist
@@ -74,38 +73,6 @@ func (t Thumbs) Get(sha, src, kind, v string) (string, error) {
 	}
 	os.WriteFile(dst+".none", nil, 0o644)
 	return "", errNoThumb
-}
-
-// TakenAt lee la fecha de captura de los metadatos; cero si no la hay.
-func TakenAt(path, kind string) time.Time {
-	// Un archivo corrupto no puede dejar colgada la subida.
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if kind == "image" {
-		out, _ := exec.CommandContext(ctx, "vipsheader", "-f", "exif-ifd2-DateTimeOriginal", path).Output()
-		if len(out) >= 19 {
-			if t, err := time.ParseInLocation("2006:01:02 15:04:05", string(out[:19]), time.Local); err == nil {
-				return t
-			}
-		}
-		return time.Time{}
-	}
-	out, _ := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "default=nw=1", path).Output()
-	var t time.Time
-	for _, l := range strings.Split(string(out), "\n") {
-		k, v, _ := strings.Cut(strings.TrimSpace(l), "=")
-		switch k {
-		case "TAG:com.apple.quicktime.creationdate": // la captura real; creation_time la reescribe iOS al exportar
-			if p, err := time.Parse("2006-01-02T15:04:05-0700", v); err == nil {
-				return p
-			}
-		case "TAG:creation_time":
-			if p, err := time.Parse(time.RFC3339Nano, v); err == nil {
-				t = p
-			}
-		}
-	}
-	return t
 }
 
 // IsAudio dice si el archivo es un formato de audio de la biblioteca.

@@ -1,4 +1,4 @@
-// Package store abre la base SQLite de la app. Los originales se guardan tal cual en
+// Package store abre la base SQLite de la app. La música se guarda tal cual en
 // carpetas normales bajo DATA_DIR; SQLite solo lleva el índice.
 package store
 
@@ -13,11 +13,6 @@ import (
 const schema = `
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, pass BLOB NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS media(
-	id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, sha TEXT NOT NULL, name TEXT NOT NULL,
-	size INTEGER NOT NULL, kind TEXT NOT NULL, taken INTEGER NOT NULL, path TEXT NOT NULL,
-	UNIQUE(user_id, sha));
-CREATE INDEX IF NOT EXISTS media_taken ON media(user_id, taken DESC);
 CREATE TABLE IF NOT EXISTS tracks(
 	path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
 	title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, album_dir TEXT NOT NULL, artist_dir TEXT NOT NULL,
@@ -55,7 +50,7 @@ func Open(data string) (*sql.DB, error) {
 	// Bases creadas antes del panel de administrador; falla sin daño si la columna ya existe.
 	db.Exec(`ALTER TABLE users ADD COLUMN seen INTEGER NOT NULL DEFAULT 0`)
 	// Columnas del control de usuarios y sesiones; mismas reglas que la anterior.
-	for _, col := range []string{"users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0", "users ADD COLUMN music_only INTEGER NOT NULL DEFAULT 0",
+	for _, col := range []string{"users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0",
 		"sessions ADD COLUMN created INTEGER NOT NULL DEFAULT 0", "sessions ADD COLUMN seen INTEGER NOT NULL DEFAULT 0",
 		"sessions ADD COLUMN ip TEXT NOT NULL DEFAULT ''", "sessions ADD COLUMN agent TEXT NOT NULL DEFAULT ''"} {
 		db.Exec(`ALTER TABLE ` + col)

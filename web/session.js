@@ -116,14 +116,7 @@ function enterOffline() {
   if (offline.active) return;
   offline.enter();
   goOffline();
-  // Sin servidor toda cuenta queda como de solo música; al volver, start() le devuelve su acceso con /api/me.
-  if (!musicOnly && !$('#app').hidden) {
-    $('#viewer').close();
-    toast('Sin conexión: tienes tu música descargada. Fotos y Archivos vuelven cuando te conectes.', { kind: 'warn' });
-  }
-  musicOnly = true;
-  isAdmin = false;
-  document.body.classList.add('music-only');
+  isAdmin = false; // Administración necesita servidor; al volver, start() la devuelve con /api/me
   // Volvió el servidor: la app vuelve al modo normal en el acto, sin recargar; lo que suena no se corta (goOnline).
   // También en segundo plano: si no, con la pantalla bloqueada la sala no se entera de que le pasaron la música.
   let busy = false;
@@ -169,7 +162,6 @@ export async function takeWarm() {
   return r?.ok ? r : null;
 }
 export let isAdmin = false;
-export let musicOnly = false; // cuenta de invitado: solo ve Música
 export let hasAI = false; // el servidor tiene Gemini: se pueden crear playlists por descripción
 export let userName = ''; // dueño de lo que se recuerda en este navegador (búsquedas recientes)
 
@@ -251,9 +243,7 @@ export async function start() {
   }
   else enterOffline(); // sin red: entra quien usó este celular, con lo que tenga descargado
   isAdmin = me.admin;
-  musicOnly = !!me.musicOnly;
   hasAI = !!me.ai;
-  document.body.classList.toggle('music-only', musicOnly);
   userName = me.name;
   restore(me.name);
   // App de Android con una versión más vieja que la publicada en /app: se avisa una vez por apertura.

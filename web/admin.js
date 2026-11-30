@@ -60,7 +60,7 @@ const iconBtn = (glyph, label, run) => {
 function alerts(s, sp) {
   const out = []; // [texto, sección donde se resuelve]
   const disk = 1 - s.diskFree / s.diskTotal;
-  if (disk >= 0.9) out.push([`El disco está al ${Math.round(disk * 100)} %: quedan ${size(s.diskFree)}. Las subidas y descargas fallarán cuando se llene.`, 'almacenamiento']);
+  if (disk >= 0.9) out.push([`El disco está al ${Math.round(disk * 100)} %: quedan ${size(s.diskFree)}. Las descargas fallarán cuando se llene.`, '']);
   if (1 - s.memFree / s.memTotal >= 0.9) out.push(['La memoria del servidor está casi llena.', '']);
   if (s.failed24h >= 5) out.push([`${plural(s.failed24h, 'intento fallido', 'intentos fallidos')} de entrar en las últimas 24 h.`, 'actividad']);
   if (sp?.enabled && !sp.ok) out.push([sp.error || 'El servicio de descargas no responde.', 'musica']);
@@ -74,17 +74,9 @@ function alerts(s, sp) {
 
 // Usuarios
 
-// Al crear la cuenta se elige su nivel; después se cambia desde el menú del usuario.
 async function newUser() {
-  const who = await ask({
-    heading: 'Nuevo usuario', text: 'El nombre va en minúsculas, con números, - o _.', input: '', label: 'Usuario', ok: 'Crear usuario',
-    choices: [
-      { value: 'full', label: 'Acceso completo', hint: 'Sus propias fotos y archivos, y la música.' },
-      { value: 'music', label: 'Solo música', hint: 'Escuchar, armar playlists y pedir descargas.' },
-    ],
-  });
-  if (!who?.text) return;
-  invite('/api/admin/users', json('POST', { name: who.text, musicOnly: who.choice === 'music' }), who.text);
+  const name = await ask({ heading: 'Nuevo usuario', text: 'El nombre va en minúsculas, con números, - o _.', input: '', label: 'Usuario', ok: 'Crear usuario' });
+  if (name) invite('/api/admin/users', json('POST', { name }), name);
 }
 
 // invite pide al servidor un enlace de un solo uso y lo muestra para compartirlo. Quien lo abre define su
@@ -116,13 +108,6 @@ function userMenu(u, anchor) {
         send(`${path}/sessions`, { method: 'DELETE' }, `${u.name} tendrá que volver a entrar.`);
       }
     } },
-    !u.admin && (u.musicOnly
-      ? { icon: 'folder', label: 'Dar acceso completo', run: () => send(`${path}/access`, json('PUT', { musicOnly: false }), `${u.name} ahora tiene fotos, archivos y música.`) }
-      : { icon: 'music', label: 'Limitar a solo música', run: async () => {
-        if (await ask({ heading: `¿Limitar a ${u.name} a solo música?`, text: 'Dejará de ver Fotos y Archivos. Lo que tenga guardado no se borra: vuelve a verlo si le das acceso completo.', ok: 'Limitar' })) {
-          send(`${path}/access`, json('PUT', { musicOnly: true }), `${u.name} ahora solo entra a Música.`);
-        }
-      } }),
     !u.admin && (u.disabled
       ? { icon: 'check', label: 'Activar cuenta', run: () => send(`${path}/disabled`, json('PUT', { disabled: false }), `${u.name} ya puede entrar.`) }
       : { icon: 'x', label: 'Desactivar cuenta', run: async () => {
@@ -131,9 +116,8 @@ function userMenu(u, anchor) {
         }
       } }),
     !u.admin && { icon: 'trash', label: 'Borrar usuario', danger: true, run: async () => {
-      if (!(await ask({ heading: `¿Borrar a ${u.name}?`, text: 'Se borran su cuenta, me gusta, playlists e historial. No se puede deshacer.', ok: 'Siguiente', danger: true }))) return;
-      const files = await ask({ heading: `¿Y sus fotos y archivos (${size(u.bytes)})?`, text: 'Si los conservas, quedan en el disco y los recupera un usuario nuevo con el mismo nombre.', ok: 'Borrarlos también', cancel: 'Conservarlos', danger: true });
-      send(`${path}${files ? '?files=1' : ''}`, { method: 'DELETE' }, `${u.name} fue borrado.`);
+      if (!(await ask({ heading: `¿Borrar a ${u.name}?`, text: 'Se borran su cuenta, me gusta, playlists e historial. No se puede deshacer.', ok: 'Borrar', danger: true }))) return;
+      send(path, { method: 'DELETE' }, `${u.name} fue borrado.`);
     } },
   ]);
 }
@@ -145,9 +129,9 @@ function usersSection(s) {
   return [
     el('div', { className: 'section-head' }, heading('Usuarios', `${s.users.filter(online).length} en línea de ${s.users.length}`), add),
     el('ul', { className: 'list' }, s.users.map((u) => el('li', { className: `row-wrap${u.disabled ? ' off' : ''}` },
-      usageRow(u.musicOnly ? 'audio' : 'image', u.musicOnly ? 'music' : 'user', joinText(u.name, u.admin && 'administrador', u.musicOnly && 'solo música'),
+      usageRow('image', 'user', joinText(u.name, u.admin && 'administrador'),
         joinText(u.disabled ? 'Desactivado' : !u.pending ? ago(u.seen) : u.invite ? `Invitación pendiente · vence el ${fmtDate(u.invite * 1000)}` : 'Invitación vencida',
-          !u.pending && plural(u.sessions, 'sesión', 'sesiones'), size(u.bytes)),
+          !u.pending && plural(u.sessions, 'sesión', 'sesiones')),
         null, online(u)),
       iconBtn('more', `Acciones para ${u.name}`, (b) => userMenu(u, b))))),
   ];
@@ -233,8 +217,7 @@ function musicSection(m) {
     el('div', { className: 'section-head' }, heading('Biblioteca de música'), scan),
     el('ul', { className: 'list' }, el('li', {}, usageRow('audio', 'music',
       joinText(m.max ? `${m.tracks.toLocaleString('es-CO')} de ${m.max.toLocaleString('es-CO')} canciones` : plural(m.tracks, 'canción', 'canciones'), plural(m.albums, 'álbum', 'álbumes'), plural(m.artists, 'artista', 'artistas')),
-      joinText(size(m.bytes), m.seconds && fmtLong(m.seconds), m.scanning ? 'Escaneando ahora' : m.scanned ? `Escaneada ${since(m.scanned)}` : 'Aún sin escanear',
-        m.removed && `${plural(m.removed, 'duplicado borrado', 'duplicados borrados')} desde el último arranque`)))),
+      joinText(size(m.bytes), m.seconds && fmtLong(m.seconds), m.scanning ? 'Escaneando ahora' : m.scanned ? `Escaneada ${since(m.scanned)}` : 'Aún sin escanear')))),
   ];
 }
 
@@ -251,22 +234,9 @@ async function downloadsSection(sp) {
   ];
 }
 
-const OTHER = { media: 'Música', '.palobox': 'Miniaturas e índice' };
-
-function storageSection(s) {
-  return [
-    el('div', { className: 'meters single' }, meter('Disco', 1 - s.diskFree / s.diskTotal, `${size(s.diskFree)} libres de ${size(s.diskTotal)}`)),
-    heading('Por usuario'),
-    el('ul', { className: 'list' }, [...s.users].sort((a, b) => b.bytes - a.bytes).map((u) => el('li', {},
-      usageRow('image', 'user', u.name, joinText(size(u.bytes), plural(u.media, 'foto', 'fotos')), u.bytes / s.diskTotal)))),
-    heading('Compartido y del sistema'),
-    el('ul', { className: 'list' }, s.other.map((o) => el('li', {}, usageRow('video', 'folder', OTHER[o.name] ?? o.name, size(o.bytes), o.bytes / s.diskTotal)))),
-  ];
-}
-
 // Secciones del panel: cada una tiene su ruta (#/admin/usuarios), así funcionan «atrás» y los enlaces directos.
 const SECTIONS = [
-  ['', 'Resumen'], ['usuarios', 'Usuarios'], ['actividad', 'Actividad'], ['musica', 'Música'], ['almacenamiento', 'Almacenamiento'],
+  ['', 'Resumen'], ['usuarios', 'Usuarios'], ['actividad', 'Actividad'], ['musica', 'Música'],
 ];
 const link = (key) => '#/admin' + (key ? '/' + key : '');
 
@@ -302,8 +272,7 @@ function summary(s, sp) {
       card('actividad', 'activity', 'doc', 'Sesiones abiertas', String(s.sessions.length),
         s.failed24h ? `${plural(s.failed24h, 'entrada fallida', 'entradas fallidas')} en 24 h` : 'Sin entradas fallidas', s.failed24h >= 5),
       card('musica', 'music', 'audio', 'Canciones', s.music.tracks.toLocaleString('es-CO'),
-        sp?.enabled ? (sp.ok ? plural(sp.active ?? 0, 'descarga activa', 'descargas activas') : 'Descargas sin respuesta') : plural(s.music.albums, 'álbum', 'álbumes'), sp?.enabled && !sp.ok),
-      card('almacenamiento', 'folder', 'video', 'Disco libre', size(s.diskFree), `de ${size(s.diskTotal)}`, s.diskFree / s.diskTotal <= 0.1)),
+        sp?.enabled ? (sp.ok ? plural(sp.active ?? 0, 'descarga activa', 'descargas activas') : 'Descargas sin respuesta') : plural(s.music.albums, 'álbum', 'álbumes'), sp?.enabled && !sp.ok)),
   ];
 }
 
@@ -321,7 +290,6 @@ export async function adminView(path = '') {
   const body = key === 'usuarios' ? usersSection(s)
     : key === 'actividad' ? activitySection(s)
     : key === 'musica' ? [...musicSection(s.music), ...(await downloadsSection(sp))]
-    : key === 'almacenamiento' ? storageSection(s)
     : summary(s, sp);
   const frag = document.createDocumentFragment();
   frag.append(...[sectionNav(key), ...body].filter(Boolean));

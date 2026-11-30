@@ -6,10 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -29,18 +27,6 @@ type Handler struct {
 
 var errOnlyAdmin = httpx.Error(403, "solo para el administrador")
 
-func dirSize(root string) (n int64) {
-	filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			if i, err := d.Info(); err == nil {
-				n += i.Size()
-			}
-		}
-		return nil
-	})
-	return n
-}
-
 func (h *Handler) Stats(w http.ResponseWriter, r *http.Request, u httpx.User) error {
 	if !u.Admin {
 		return errOnlyAdmin
@@ -49,49 +35,32 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request, u httpx.User) er
 		Name     string `json:"name"`
 		Seen     int64  `json:"seen"` // último uso, en segundos; 0 = nunca
 		Sessions int    `json:"sessions"`
-		Media    int    `json:"media"`
-		Bytes    int64  `json:"bytes"`
 		Disabled bool   `json:"disabled,omitempty"`
-		Music    bool   `json:"musicOnly,omitempty"`
 		Pending  bool   `json:"pending,omitempty"` // aún no ha creado su contraseña
 		Invite   int64  `json:"invite,omitempty"`  // vencimiento de su enlace vigente; 0 = no tiene
 		Admin    bool   `json:"admin,omitempty"`
 	}
 	now := time.Now().Unix()
-	rows, err := h.DB.Query(`SELECT u.name, u.seen, u.disabled, u.music_only, length(u.pass) = 0,
+	rows, err := h.DB.Query(`SELECT u.name, u.seen, u.disabled, length(u.pass) = 0,
 		COALESCE((SELECT i.expires FROM invites i WHERE i.user_id = u.id AND i.expires > ?), 0),
-		(SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires > ?),
-		(SELECT COUNT(*) FROM media m WHERE m.user_id = u.id)
+		(SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires > ?)
 		FROM users u ORDER BY u.seen DESC, u.name`, now, now)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	users, isUser := []usage{}, map[string]bool{}
+	users := []usage{}
 	for rows.Next() {
 		var x usage
-		if err := rows.Scan(&x.Name, &x.Seen, &x.Disabled, &x.Music, &x.Pending, &x.Invite, &x.Sessions, &x.Media); err != nil {
+		if err := rows.Scan(&x.Name, &x.Seen, &x.Disabled, &x.Pending, &x.Invite, &x.Sessions); err != nil {
 			return err
 		}
 		x.Admin = x.Name == h.Auth.Admin
-		x.Music = x.Music && !x.Admin
-		users, isUser[x.Name] = append(users, x), true
+		users = append(users, x)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	// shortcut: recorre todo el disco en cada consulta; guardar en caché si el panel tarda más de un par de segundos.
-	for i := range users {
-		users[i].Bytes = dirSize(filepath.Join(h.Data, users[i].Name))
-	}
-	other := []usage{} // carpetas que no son de un usuario: media, .palobox
-	es, _ := os.ReadDir(h.Data)
-	for _, e := range es {
-		if e.IsDir() && !isUser[e.Name()] {
-			other = append(other, usage{Name: e.Name(), Bytes: dirSize(filepath.Join(h.Data, e.Name()))})
-		}
-	}
-
 	// /proc dentro del contenedor muestra los valores del servidor completo, no solo los de la app.
 	var load [3]float64
 	b, _ := os.ReadFile("/proc/loadavg")
@@ -125,7 +94,7 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request, u httpx.User) er
 		return err
 	}
 	return httpx.WriteJSON(w, 200, map[string]any{
-		"users": users, "other": other, "sessions": sessions, "logins": logins, "failed24h": failed, "music": lib,
+		"users": users, "sessions": sessions, "logins": logins, "failed24h": failed, "music": lib,
 		"cpus": runtime.NumCPU(), "load": load, "uptime": int64(up),
 		"memTotal": mem["MemTotal:"], "memFree": mem["MemAvailable:"],
 		"diskTotal": st.Blocks * uint64(st.Bsize), "diskFree": st.Bavail * uint64(st.Bsize),
@@ -222,14 +191,11 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request, u httpx.Use
 	if !u.Admin {
 		return errOnlyAdmin
 	}
-	var in struct {
-		Name      string
-		MusicOnly bool
-	}
+	var in struct{ Name string }
 	if err := httpx.ReadJSON(w, r, &in); err != nil {
 		return err
 	}
-	token, expires, err := h.Auth.CreateUser(in.Name, in.MusicOnly)
+	token, expires, err := h.Auth.CreateUser(in.Name)
 	return invite(w, token, expires, err)
 }
 
@@ -258,37 +224,14 @@ func (h *Handler) SetDisabled(w http.ResponseWriter, r *http.Request, u httpx.Us
 	return httpx.WriteJSON(w, 200, done)
 }
 
-// SetAccess cambia el nivel de una cuenta: solo Música o acceso completo.
-func (h *Handler) SetAccess(w http.ResponseWriter, r *http.Request, u httpx.User) error {
-	id, _, err := h.target(r, u, true)
-	if err != nil {
-		return err
-	}
-	var in struct{ MusicOnly bool }
-	if err := httpx.ReadJSON(w, r, &in); err != nil {
-		return err
-	}
-	if err := h.Auth.SetMusicOnly(id, in.MusicOnly); err != nil {
-		return err
-	}
-	return httpx.WriteJSON(w, 200, done)
-}
-
-// DeleteUser borra el usuario; con ?files=1 también su carpeta (fotos y archivos). Sin eso la carpeta
-// queda en el disco y la recupera un usuario nuevo con el mismo nombre.
+// DeleteUser borra el usuario con sus me gusta, playlists e historial; no toca el disco.
 func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request, u httpx.User) error {
-	id, name, err := h.target(r, u, true)
+	id, _, err := h.target(r, u, true)
 	if err != nil {
 		return err
 	}
 	if err := h.Auth.DeleteUser(id); err != nil {
 		return err
-	}
-	if r.URL.Query().Get("files") == "1" {
-		// name ya pasó por la validación de usuarios: sin "/" ni ".", no sale de la carpeta de datos.
-		if err := os.RemoveAll(filepath.Join(h.Data, name)); err != nil {
-			return err
-		}
 	}
 	return httpx.WriteJSON(w, 200, done)
 }

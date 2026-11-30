@@ -4,8 +4,8 @@
 const SHELL = 'palobox-shell';
 const AUDIO = 'palobox-offline-audio'; // lo llena offline.js: audio y carátulas de lo descargado
 // Todos los archivos de la interfaz (main_test.go comprueba que no falte ninguno).
-const FILES = ['/', '/style.css', '/app.js', '/admin.js', '/files.js', '/jam.js', '/lib.js', '/catalog.js', '/music.js', '/music-views.js', '/nav.js',
-  '/offline.js', '/photos.js', '/player.js', '/player-gestures.js', '/player-jam.js', '/player-queue.js', '/session.js', '/tv.js', '/uploads.js', '/manifest.webmanifest', '/icon.svg', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/maskable-192.png', '/maskable-512.png'];
+const FILES = ['/', '/style.css', '/app.js', '/admin.js', '/jam.js', '/lib.js', '/catalog.js', '/music.js', '/music-views.js', '/nav.js',
+  '/offline.js', '/player.js', '/player-gestures.js', '/player-jam.js', '/player-queue.js', '/session.js', '/tv.js', '/manifest.webmanifest', '/icon.svg', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/maskable-192.png', '/maskable-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

@@ -110,14 +110,10 @@ var errBusy = httpx.Error(429, "Espera un momento antes de volver a intentar.")
 
 var userRe = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
-// ValidName dice si name sirve como usuario (también es el nombre de su carpeta en los datos).
+// ValidName dice si name sirve como usuario.
 func ValidName(name string) error {
 	if !userRe.MatchString(name) {
 		return errors.New("usuario inválido: solo minúsculas, números, - y _")
-	}
-	switch name { // carpetas de /srv/data que no son de un usuario
-	case "media":
-		return errors.New("ese nombre está reservado")
 	}
 	return nil
 }
@@ -154,12 +150,12 @@ func (s *Service) AddUser(name, pass string) error {
 
 // CreateUser crea un usuario nuevo sin contraseña y devuelve el código de su invitación: él mismo la define al
 // abrir el enlace. A diferencia de AddUser, falla si ya existe.
-func (s *Service) CreateUser(name string, musicOnly bool) (token string, expires int64, err error) {
+func (s *Service) CreateUser(name string) (token string, expires int64, err error) {
 	if err := ValidName(name); err != nil {
 		return "", 0, httpx.Error(400, err.Error())
 	}
 	// Contraseña vacía: ninguna clave coincide con ella, así que la cuenta no abre hasta que se use la invitación.
-	res, err := s.DB.Exec(`INSERT INTO users(name, pass, music_only) VALUES(?, '', ?) ON CONFLICT(name) DO NOTHING`, name, musicOnly)
+	res, err := s.DB.Exec(`INSERT INTO users(name, pass) VALUES(?, '') ON CONFLICT(name) DO NOTHING`, name)
 	if err != nil {
 		return "", 0, err
 	}
@@ -306,19 +302,12 @@ func (s *Service) SetDisabled(id int64, off bool) error {
 	return s.CloseSessions(id)
 }
 
-// SetMusicOnly limita la cuenta a Música o le devuelve el acceso completo. No borra nada: si tenía fotos o
-// archivos, siguen en el disco y vuelven a verse al darle acceso completo.
-func (s *Service) SetMusicOnly(id int64, on bool) error {
-	_, err := s.DB.Exec(`UPDATE users SET music_only = ? WHERE id = ?`, on, id)
-	return err
-}
-
 func (s *Service) CloseSessions(id int64) error {
 	_, err := s.DB.Exec(`DELETE FROM sessions WHERE user_id = ?`, id)
 	return err
 }
 
-// DeleteUser borra el usuario y todo lo suyo en la base. Sus archivos en disco los decide quien llama.
+// DeleteUser borra el usuario y todo lo suyo en la base.
 func (s *Service) DeleteUser(id int64) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -328,7 +317,7 @@ func (s *Service) DeleteUser(id int64) error {
 	for _, q := range []string{
 		`DELETE FROM playlist_tracks WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = ?)`,
 		`DELETE FROM playlists WHERE user_id = ?`, `DELETE FROM likes WHERE user_id = ?`, `DELETE FROM plays WHERE user_id = ?`,
-		`DELETE FROM saved WHERE user_id = ?`, `DELETE FROM skips WHERE user_id = ?`, `DELETE FROM ai_uses WHERE user_id = ?`, `DELETE FROM media WHERE user_id = ?`, `DELETE FROM sessions WHERE user_id = ?`,
+		`DELETE FROM saved WHERE user_id = ?`, `DELETE FROM skips WHERE user_id = ?`, `DELETE FROM ai_uses WHERE user_id = ?`, `DELETE FROM sessions WHERE user_id = ?`,
 		`DELETE FROM invites WHERE user_id = ?`,
 		`DELETE FROM users WHERE id = ?`,
 	} {
@@ -385,8 +374,8 @@ func (s *Service) Wrap(h httpx.Handler) http.HandlerFunc {
 		now := time.Now().Unix()
 		c, err := r.Cookie("s")
 		if err == nil {
-			err = s.DB.QueryRow(`SELECT u.id, u.name, u.music_only, MIN(u.seen, s.seen), s.expires FROM sessions s JOIN users u ON u.id = s.user_id
-				WHERE s.token = ? AND s.expires > ? AND u.disabled = 0`, c.Value, now).Scan(&u.ID, &u.Name, &u.MusicOnly, &seen, &expires)
+			err = s.DB.QueryRow(`SELECT u.id, u.name, MIN(u.seen, s.seen), s.expires FROM sessions s JOIN users u ON u.id = s.user_id
+				WHERE s.token = ? AND s.expires > ? AND u.disabled = 0`, c.Value, now).Scan(&u.ID, &u.Name, &seen, &expires)
 		}
 		if errors.Is(err, http.ErrNoCookie) || errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "no autenticado", 401)
@@ -397,8 +386,7 @@ func (s *Service) Wrap(h httpx.Handler) http.HandlerFunc {
 			return
 		}
 		u.Admin = u.Name == s.Admin
-		u.MusicOnly = u.MusicOnly && !u.Admin // el administrador siempre tiene acceso completo
-		if now-seen > 60 {                    // último uso del usuario y de esta sesión, para el panel; una escritura por minuto como mucho
+		if now-seen > 60 { // último uso del usuario y de esta sesión, para el panel; una escritura por minuto como mucho
 			s.DB.Exec(`UPDATE users SET seen = ? WHERE id = ?`, now, u.ID)
 			s.DB.Exec(`UPDATE sessions SET seen = ? WHERE token = ?`, now, c.Value)
 		}

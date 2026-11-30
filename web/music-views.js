@@ -1,5 +1,5 @@
 // Música: las vistas. Inicio, Buscar y Tu biblioteca, y las páginas de álbum, artista y playlist.
-import { $, el, icon, json, plural, joinText, fmtLong, typeBadge, toast, ask, menu, empty, coverColor } from './lib.js';
+import { $, el, icon, json, plural, joinText, fmtLong, toast, ask, menu, empty, coverColor } from './lib.js';
 import { href, go, render, route } from './nav.js';
 import { api, userName } from './session.js';
 import * as offline from './offline.js';
@@ -336,7 +336,7 @@ export function jobRow(j, repaint) {
   const state = searching ? (j.total > 1 ? `Buscando ${j.total} canciones` : 'Buscando la canción')
     : j.status === 'downloading' ? joinText(j.total ? `${again ? 'Reintentando' : 'Descargando'} ${j.done} de ${j.total}` : again ? 'Reintentando' : 'Descargando', j.current)
     : j.status === 'queued' ? (again ? 'Reintento en cola' : 'En cola') : j.error;
-  const row = el('div', { className: 'row static' }, typeBadge('audio'),
+  const row = el('div', { className: 'row static' }, el('span', { className: 'type', style: '--tc: var(--t-audio)' }, icon('music')),
     el('div', { className: 'row-text' }, el('p', { textContent: title }),
       el('p', { className: 'muted', textContent: joinText(state, !j.mine && j.owner && `pedida por ${j.owner}`) }),
       active && pct != null && el('div', { className: 'bar' }, el('span', { style: `width: ${pct}%` }))));
