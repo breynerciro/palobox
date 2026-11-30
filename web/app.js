@@ -99,8 +99,8 @@ async function renderView() {
   $('#searchbox').hidden = section !== 'buscar';
   if (section === 'buscar') {
     $('#search').placeholder = offline.active ? 'Busca en tu música descargada' : 'Busca o pega un enlace de Spotify';
-    syncSearchBox();
   }
+  syncSearchBox(); // también al salir de Buscar: si no, el modo de búsqueda se queda puesto y esconde el avatar y el título
 
   const view = $('#view');
   const viewKey = `${tab}/${section ?? path}`;

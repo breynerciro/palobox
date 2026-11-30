@@ -253,6 +253,12 @@ try {
     await until(`[...document.querySelectorAll('#view [data-track]')].some((r) => r.dataset.track === ${JSON.stringify(seed.path)})`, `«${seed.title}» en los resultados`);
     if (mobile) must(await js(`return document.body.classList.contains('searching') && getComputedStyle(document.querySelector('#title')).display === 'none' && getComputedStyle(document.querySelector('#search-back')).display !== 'none'`), 'el modo de búsqueda no se activó');
     await shot('musica-buscar');
+    // Salir de Buscar con texto escrito no deja la barra en modo de búsqueda (escondía el avatar y el título del inicio).
+    await js(`location.hash = '#/musica'`);
+    await until(`${q('#searchbox')}.hidden`, 'el inicio');
+    must(!(await js(`return document.body.classList.contains('searching')`)), 'al salir de Buscar la barra siguió en modo de búsqueda');
+    await js(`location.hash = '#/musica/buscar'`);
+    await until(`!${q('#searchbox')}.hidden`, 'el buscador otra vez');
     // Un enlace (o varios) se ofrece para descargar; en esta copia el servicio de descargas no está activado.
     await js(`const i = document.querySelector('#search'); i.value = arg; i.dispatchEvent(new Event('input', { bubbles: true }));`, 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC https://open.spotify.com/track/1ATL5GLyefJaxhQzSPVrLX');
     await until(q('#view .empty, #view .dl-card'), 'la respuesta al enlace pegado');

@@ -63,7 +63,7 @@ export function toast(text, { kind = '', sticky = false, action = null } = {}) {
   const t = $('#toast');
   t.hidden = false;
   t.className = kind;
-  setIcon(t.querySelector('.toast-icon'), kind === 'ok' ? 'check' : kind === 'warn' ? 'alert' : 'upload');
+  setIcon(t.querySelector('.toast-icon'), kind === 'ok' ? 'check' : kind === 'warn' ? 'alert' : 'info');
   $('#toast-text').textContent = text;
   const act = $('#toast-act');
   act.hidden = !action;
@@ -216,6 +216,7 @@ export function sheetDrag(d, scroller, { grow = false } = {}) {
       }
     }
     d.style.transform = d.style.height = '';
+    setTimeout(() => (d.style.transition = ''), ms); // vuelve a mandar la hoja de estilos: su transición de salida
   };
   d.addEventListener('touchend', end);
   d.addEventListener('touchcancel', end);
