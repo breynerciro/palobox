@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 [ -f .env ] && . ./.env
 HOST=${1:-${DEPLOY_HOST:?Uso: ./deploy.sh usuario@servidor (o DEPLOY_HOST en .env)}}
 DIR=/srv/apps/palobox
-DATA=${DATA_PATH:-/srv/data}
+DATA=${DATA_PATH:-/srv/palobox}
 # Una sola conexión SSH para todo: la contraseña se pide una vez.
 SSH="ssh -o ControlMaster=auto -o ControlPath=/tmp/palobox-deploy-%C -o ControlPersist=60"
 

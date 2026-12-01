@@ -23,8 +23,8 @@ Necesitas un servidor Linux con Docker y Docker Compose.
 git clone https://github.com/breynerciro/palobox.git && cd palobox
 
 # 1. Carpeta de datos, a nombre del usuario 1000 (el que usan los contenedores).
-sudo mkdir -p /srv/data/media/musica /srv/data/.palobox/spotdl
-sudo chown -R 1000:1000 /srv/data
+sudo mkdir -p /srv/palobox/media/musica /srv/palobox/.palobox/spotdl
+sudo chown -R 1000:1000 /srv/palobox
 
 # 2. Token compartido entre la app y el servicio de descargas.
 mkdir -p secrets && chmod 700 secrets
@@ -90,7 +90,7 @@ Variables de `.env`, todas opcionales:
 | Variable | Defecto | Uso |
 | --- | --- | --- |
 | `ADMIN` | `admin` | usuario que ve el panel de administrador |
-| `DATA_PATH` | `/srv/data` | carpeta del servidor donde viven los datos |
+| `DATA_PATH` | `/srv/palobox` | carpeta del servidor donde viven los datos |
 | `TZ` | `America/Bogota` | zona horaria |
 | `MUSIC_MAX` | `15000` | tope de canciones: al llegar, solo el administrador descarga más (`0` = sin tope) |
 | `GEMINI_PER_DAY` | `300` | solicitudes a Gemini al día entre todas las cuentas (`0` = sin tope) |

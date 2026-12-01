@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 [ -f .env ] && . ./.env
 HOST=${1:-${DEPLOY_HOST:?Uso: ./e2e.sh usuario@servidor (o DEPLOY_HOST en .env)}}
 DIR=/srv/apps/palobox
-DATA=${DATA_PATH:-/srv/data}
+DATA=${DATA_PATH:-/srv/palobox}
 T=/tmp/palobox-e2e
 PORT=8098
 USER_E2E=e2eprueba
