@@ -11,6 +11,22 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
+<!-- Los módulos se piden todos de una: sin esto cada import se descubre al llegar el anterior y, con
+     latencia alta, abrir la app costaba varias idas y vueltas en fila. Si falta alguno solo se pide más tarde. -->
+<link rel="modulepreload" href="lib.js">
+<link rel="modulepreload" href="nav.js">
+<link rel="modulepreload" href="player.js">
+<link rel="modulepreload" href="session.js">
+<link rel="modulepreload" href="offline.js">
+<link rel="modulepreload" href="music.js">
+<link rel="modulepreload" href="music-views.js">
+<link rel="modulepreload" href="admin.js">
+<link rel="modulepreload" href="tv.js">
+<link rel="modulepreload" href="jam.js">
+<link rel="modulepreload" href="player-queue.js">
+<link rel="modulepreload" href="player-jam.js">
+<link rel="modulepreload" href="player-gestures.js">
+<link rel="modulepreload" href="catalog.js">
 <title>PaloBox</title>
 </head>
 <body>

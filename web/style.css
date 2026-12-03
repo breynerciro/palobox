@@ -241,6 +241,9 @@ li[draggable=true] { cursor: grab; }
 .dl-card .row-text { flex: 1 1 180px; }
 .dl-card .btn { flex: 1 0 auto; }
 .cards.compact { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 14px 10px; }
+/* «Explora por artista» son cientos de tarjetas: las que no están en pantalla no se maquetan ni se pintan
+   (en un celular lento abrir Buscar trababa la pantalla casi un segundo). */
+.cards.compact .card { content-visibility: auto; contain-intrinsic-size: auto 100px auto 150px; }
 .cards.compact .card p { font-size: .85rem; }
 .cards.compact .card .muted { font-size: .75rem; }
 .search-top { display: grid; grid-template-columns: minmax(0, 1fr); } /* minmax(0): sin esto un título largo ensancha la página */

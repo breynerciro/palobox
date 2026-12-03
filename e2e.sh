@@ -5,6 +5,8 @@
 # Uso: ./e2e.sh [usuario@servidor]        pruebas punta a punta (gasta unas 3 solicitudes de Gemini)
 #      E2E_ADB=serial ./e2e.sh             lo mismo, pero dentro del Chrome de un celular Android conectado por adb
 #      CARGA=1 ./e2e.sh [usuario@servidor] además, pruebas de carga con p95/p99 y consumo del servidor
+#      LENTO=1 ./e2e.sh                    en vez de lo anterior: la app con conexión y procesador lentos (webtest/lento.mjs;
+#                                          con E2E_ADB=serial, en el Chrome de ese celular)
 # Necesita node y chromium aquí; el generador de carga (webtest/carga.go) se compila aquí y se copia al servidor.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -46,6 +48,11 @@ $SSH "$HOST" "set -e
 
 # Túnel: el navegador de aquí ve la copia como http://127.0.0.1:8098.
 $SSH -f -N -L $PORT:127.0.0.1:$PORT -o ExitOnForwardFailure=yes "$HOST"
+if [ "${LENTO:-}" = 1 ]; then
+  echo "e2e: dispositivo y conexión lentos (unos 6 minutos)"
+  node "${LENTO_MJS:-webtest/lento.mjs}" "127.0.0.1:$PORT" "$USER_E2E" # LENTO_MJS: otro guion contra la misma copia (perfilar algo puntual)
+  exit
+fi
 echo "e2e: pruebas punta a punta"
 if [ -n "${E2E_ADB:-}" ]; then
   # En un celular Android conectado por adb (E2E_ADB = su serial): su Chrome ve la copia en su propio 127.0.0.1.

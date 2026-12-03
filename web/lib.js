@@ -40,7 +40,8 @@ export function size(n) {
   }
 }
 export const fmtDate = (ms) => new Date(ms).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' });
-export const plural = (n, one, many) => `${n.toLocaleString('es-CO')} ${n === 1 ? one : many}`;
+const number = new Intl.NumberFormat('es-CO'); // una sola vez: toLocaleString arma uno por llamada, y hay listas de cientos
+export const plural = (n, one, many) => `${number.format(n)} ${n === 1 ? one : many}`;
 // clock: 3:07 para una pista; fmtLong: «1 h 12 min» para un álbum entero.
 export const clock = (s) => (isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 export const fmtLong = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
