@@ -17,17 +17,22 @@ import (
 	"time"
 )
 
-// Pesos. Son un punto de partida: TestEvalSugerencias los mide contra el historial real.
-const (
+// Pesos. Variables y no constantes para que TestEvalSugerencias pruebe otros valores contra el historial real.
+var (
 	wNear       = 3.0 // artistas que se oyen juntos
 	wEra        = 0.5 // misma época; se apaga a los 20 años
 	wTaste      = 0.5 // el oyente oye o le gusta ese artista
+	wTasteGenre = 1.0 // por la parte de lo que oye que es de ese género: sube artistas que aún no conoce
+	wCold       = 3.0 // popularidad cuando no hay ni semillas ni historial: a quien llega se le muestra lo que más se oye
 	wPop        = 0.3 // cuánto se oye la pista en PaloBox
 	wSkipTrack  = 2.0 // el oyente saltó esa sugerencia
 	wSkipArtist = 0.5 // por cada sugerencia saltada de ese artista (hasta 3)
 	wNoise      = 1.0 // para que no salgan siempre las mismas
-	wRelated    = 10  // lo parecido a las semillas va siempre antes que lo demás
-	perArtist   = 2
+)
+
+const (
+	wRelated  = 10 // lo parecido a las semillas va siempre antes que lo demás
+	perArtist = 2
 )
 
 // Con 20 escuchas de un artista el gusto ya pesa completo; con 50 de una pista, la popularidad.
@@ -35,11 +40,12 @@ var logTaste, logPop = math.Log(20), math.Log(50)
 
 // taste es lo aprendido del uso de todos; se recalcula cada hora (tastes).
 type taste struct {
-	at    time.Time
-	id    map[string]int32             // artista (carpeta, fold) → número
-	pair  map[uint64]float32           // par de artistas → afinidad 0..1
-	plays map[string]int               // pista → escuchas de todos
-	likes map[int64]map[string]float64 // usuario → artista → escuchas + 3 por me gusta
+	at      time.Time
+	id      map[string]int32             // artista (carpeta, fold) → número
+	pair    map[uint64]float32           // par de artistas → afinidad 0..1
+	plays   map[string]int               // pista → escuchas de todos
+	likes   map[int64]map[string]float64 // usuario → artista → escuchas + 3 por me gusta
+	byGenre map[int64]map[string]float64 // lo mismo por género sin idioma; "" lleva el total del usuario
 }
 
 func pairKey(a, b int32) uint64 { return uint64(min(a, b))<<32 | uint64(max(a, b)) }
@@ -69,7 +75,7 @@ func (l *Library) learn(until int64) (*taste, error) {
 		return nil, err
 	}
 	var genreAt []string // número de artista → género
-	t := &taste{at: time.Now(), id: map[string]int32{}, pair: map[uint64]float32{}, plays: map[string]int{}, likes: map[int64]map[string]float64{}}
+	t := &taste{at: time.Now(), id: map[string]int32{}, pair: map[uint64]float32{}, plays: map[string]int{}, likes: map[int64]map[string]float64{}, byGenre: map[int64]map[string]float64{}}
 	baskets := map[[2]int64]map[int32]bool{} // {clase, llave} → artistas
 	add := func(kind, key int64, artist string) string {
 		a := fold(artist)
@@ -91,6 +97,13 @@ func (l *Library) learn(until int64) (*taste, error) {
 			t.likes[user] = map[string]float64{}
 		}
 		t.likes[user][a] += w
+		if t.byGenre[user] == nil {
+			t.byGenre[user] = map[string]float64{}
+		}
+		t.byGenre[user][""] += w
+		if g := unified(genre[a]); g != "" {
+			t.byGenre[user][g] += w
+		}
 	}
 	each := func(q string, fn func(key, at int64, path, artist string), args ...any) error {
 		rows, err := l.DB.Query(q, args...)
@@ -247,7 +260,8 @@ func (l *Library) listenerOf(users []string) listener {
 }
 
 // Suggest devuelve hasta n pistas para seguir después de seeds (rutas; lo último que se puso a mano), sin las de
-// have (lo que ya está en la cola), pensadas para users (nombres). Sin semillas salen por el gusto de users.
+// have (lo que ya está en la cola), pensadas para users (nombres). Sin semillas salen por el gusto de users, y si
+// tampoco tienen historial, lo que más se oye en PaloBox.
 func (l *Library) Suggest(n int, seeds []string, have map[string]bool, users []string) ([]Track, error) {
 	s, err := l.snap()
 	if err != nil {
@@ -277,6 +291,17 @@ func (s *snapshot) suggest(n int, seeds []string, have map[string]bool, ta *tast
 		year /= years
 	}
 
+	// Sin semillas ni historial (alguien que acaba de llegar abre Inicio) manda lo que más oyen los demás.
+	pop := wPop
+	if len(from) == 0 {
+		pop = wCold
+		for _, id := range who.ids {
+			if len(ta.likes[id]) > 0 {
+				pop = wPop
+			}
+		}
+	}
+
 	// Lo que depende solo del artista se calcula una vez por artista.
 	type score struct{ related, extra float64 }
 	artists := make(map[string]score, len(s.artists))
@@ -292,11 +317,15 @@ func (s *snapshot) suggest(n int, seeds []string, have map[string]bool, ta *tast
 		if len(from) > 0 {
 			v.related /= float64(len(from))
 		}
-		heard := 0.0
+		heard, share := 0.0, 0.0
+		g := unified(s.genre[a])
 		for _, id := range who.ids {
 			heard = max(heard, ta.likes[id][a])
+			if total := ta.byGenre[id][""]; total > 0 && g != "" {
+				share = max(share, ta.byGenre[id][g]/total)
+			}
 		}
-		v.extra = wTaste*min(1, math.Log1p(heard)/logTaste) - wSkipArtist*float64(min(3, who.skippedArtist[dir]))
+		v.extra = wTaste*min(1, math.Log1p(heard)/logTaste) + wTasteGenre*share - wSkipArtist*float64(min(3, who.skippedArtist[dir]))
 		artists[dir] = v
 		return v
 	}
@@ -314,7 +343,7 @@ func (s *snapshot) suggest(n int, seeds []string, have map[string]bool, ta *tast
 		a := of(t.ArtistPath)
 		sc := a.related + a.extra + wNoise*rand.Float64()
 		if n := ta.plays[t.Path]; n > 0 {
-			sc += wPop * min(1, math.Log1p(float64(n))/logPop)
+			sc += pop * min(1, math.Log1p(float64(n))/logPop)
 		}
 		if who.skipped[t.Path] { // una sugerencia que saltó no vuelve por parecida que sea
 			sc -= wSkipTrack

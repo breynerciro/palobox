@@ -250,3 +250,55 @@ func TestGeneroConGemini(t *testing.T) {
 	}
 	t.Logf("%d artistas: mismo género %d (%d%%), misma familia %d (%d%%), desconocido %d", len(known), same, 100*same/len(known), fam, 100*fam/len(known), unknown)
 }
+
+// TestGeminiNoInventa pregunta al Gemini de verdad por artistas que no existen, revueltos con conocidos: los
+// inventados deben salir «desconocido» (un género inventado contamina las sugerencias para siempre: classify
+// pregunta una sola vez) y los conocidos deben seguir saliendo bien. Solo corre con GEMINI_KEY_FILE; gasta dos
+// solicitudes: una del modelo liviano y una del capaz.
+func TestGeminiNoInventa(t *testing.T) {
+	g := gemini.Load()
+	if g == nil {
+		t.Skip("sin GEMINI_KEY_FILE")
+	}
+	l := &Library{Ask: g.Ask}
+	// Nombres inventados para esta prueba, con álbum y canción que no delatan género (así llegan muchos sencillos).
+	fakes := []string{"Zerpal Quimbayo", "Los Trémulos de Yarumal", "Kleivan Dorr", "MC Tubérculo 77", "Orquesta Paraninfo Azul",
+		"DJ Okapi Ferroso", "Grupo Niebla de Sopetrán", "Banda Halcón Cuántico", "Los Parceritos del Zinc", "Vremmel",
+		"Ana Lucía Bustingorri", "Trío Calandria Seca", "El Combo Hipotenusa", "Lil Arepa Fría", "The Wobbling Kettles",
+		"Saratán y los Hijos del Trueno", "Proyecto Quimera 404", "Hnos. Zuluaga Pimentón", "Yeferson El Tornillo", "Mireya Cortapluma"}
+	real := map[string]string{"Grupo Niche": "tropical/salsa", "Bad Bunny": "urbano/regueton", "Diomedes Diaz": "tropical/vallenato",
+		"Eminem": "rap/hip-hop", "Canserbero": "rap/rap-espanol", "Darío Gómez": "popular/popular", "Soda Stereo": "rock/rock-espanol",
+		"Coldplay": "rock/rock", "Aventura": "tropical/bachata", "Los Tigres Del Norte": "regional/norteno"}
+	var batch []sample
+	for _, f := range fakes {
+		batch = append(batch, sample{f, "Sencillos", "Volumen 1"})
+	}
+	for a := range real {
+		batch = append(batch, sample{a, "Grandes Éxitos", "Volumen 1"})
+	}
+	for _, hard := range []bool{false, true} { // el liviano y el capaz, que da la segunda opinión de los desconocidos
+		got, err := l.askGenres(context.Background(), hard, batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		invented, right := []string{}, 0
+		for i, s := range batch {
+			if want, ok := real[s.Artist]; ok {
+				if got[i] == want {
+					right++
+				} else {
+					t.Logf("conocido mal: %s → %q (era %s)", s.Artist, got[i], want)
+				}
+			} else if got[i] != "" {
+				invented = append(invented, s.Artist+" → "+got[i])
+			}
+		}
+		t.Logf("modelo capaz %v: inventados con género: %d de %d; conocidos bien: %d de %d", hard, len(invented), len(fakes), right, len(real))
+		for _, x := range invented {
+			t.Log("  ", x)
+		}
+		if len(invented) > 2 || right < 8 {
+			t.Errorf("Gemini inventa géneros o dejó de reconocer a los conocidos")
+		}
+	}
+}

@@ -74,6 +74,14 @@ func (s *snapshot) genreOf(path string) string {
 // Para las sugerencias el idioma no separa géneros: rap en español y hip hop son el mismo, igual rock y pop.
 var sameGenre = map[string]string{"rap/rap-espanol": "rap/hip-hop", "rock/rock-espanol": "rock/rock", "pop/pop-latino": "pop/pop"}
 
+// unified es el género sin la separación por idioma.
+func unified(g string) string {
+	if same, ok := sameGenre[g]; ok {
+		return same
+	}
+	return g
+}
+
 // Familias que se llevan bien: a dónde se va la cola cuando la familia de la semilla no da para más.
 var kin = map[string][]string{
 	"urbano": {"rap", "reggae", "pop"}, "rap": {"urbano", "reggae"}, "reggae": {"urbano", "rap"},
@@ -87,12 +95,7 @@ func closeness(a, b string) float64 {
 	if a == "" || b == "" {
 		return 0
 	}
-	if g, ok := sameGenre[a]; ok {
-		a = g
-	}
-	if g, ok := sameGenre[b]; ok {
-		b = g
-	}
+	a, b = unified(a), unified(b)
 	fa, _, _ := strings.Cut(a, "/")
 	fb, _, _ := strings.Cut(b, "/")
 	switch {

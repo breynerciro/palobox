@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -313,5 +314,41 @@ func TestLearnIgnoraListasVariadas(t *testing.T) {
 	}
 	if n := ta.near(a(0), a(2)) + ta.near(a(0), a(3)) + ta.near(a(5), a(0)); n != 0 {
 		t.Fatalf("la lista variada juntó géneros ajenos o al artista sin clasificar: %v", n)
+	}
+}
+
+// Sin semilla: a quien no tiene historial le sale lo que más oyen los demás; a quien sí, lo de los géneros que oye,
+// también de artistas que nunca ha puesto.
+func TestSuggestSinSemilla(t *testing.T) {
+	l, _ := sintetica(t, 200)
+	s, _ := l.snap()
+	fav, mismo, popular := s.tracks[0], s.tracks[1], s.tracks[2]
+	for _, tr := range s.tracks[:60] { // 60 artistas de salsa; el resto, sin género
+		l.DB.Exec(`INSERT INTO artist_genre VALUES(?, 'tropical/salsa', 'gemini')`, fold(tr.ArtistPath))
+	}
+	l.rebuild()
+	s, _ = l.snap()
+	for i := range 30 { // el usuario 7 solo oye a un salsero; el 8 hace popular otra pista
+		l.DB.Exec(`INSERT INTO plays(user_id, path, at) VALUES(7, ?, ?)`, fav.Path, i*3600000)
+		l.DB.Exec(`INSERT INTO plays(user_id, path, at) VALUES(8, ?, ?)`, popular.Path, i*3600000)
+	}
+	ta, err := l.learn(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := s.suggest(5, nil, nil, ta, listener{ids: []int64{99}}); out[0].Path != popular.Path && out[0].Path != fav.Path {
+		t.Fatalf("a un usuario nuevo le salió primero %s, no lo más oído", out[0].Path)
+	}
+	salsa := 0
+	out := s.suggest(20, nil, nil, ta, listener{ids: []int64{7}})
+	for _, tr := range out {
+		if s.genreOf(tr.Path) == "tropical/salsa" {
+			salsa++
+		}
+	}
+	if salsa < 15 || !slices.ContainsFunc(out, func(tr Track) bool {
+		return tr.ArtistPath != fav.ArtistPath && tr.Path != mismo.Path && s.genreOf(tr.Path) == "tropical/salsa"
+	}) {
+		t.Fatalf("a quien solo oye salsa le salieron %d de 20 de salsa", salsa)
 	}
 }

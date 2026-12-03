@@ -77,11 +77,7 @@ func (l *Library) build() (*snapshot, error) {
 	for i := range s.artists {
 		s.artists[i].text = normOf(s.artists[i].Name)
 		// A la interfaz (etiquetas de las playlists) el género le llega sin separar por idioma, como en las sugerencias.
-		g := s.genre[fold(s.artists[i].Path)]
-		if same, ok := sameGenre[g]; ok {
-			g = same
-		}
-		s.artists[i].Genre = g
+		s.artists[i].Genre = unified(s.genre[fold(s.artists[i].Path)])
 		s.artistAt[s.artists[i].Path] = i
 	}
 	// Se comprime una vez por instantánea, al máximo: cada /api/music repetía 2 MB de JSON y su gzip.
