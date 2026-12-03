@@ -42,6 +42,9 @@ type Library struct {
 	snapshot atomic.Pointer[snapshot] // lo del índice que no depende del usuario (snapshot.go)
 	snapMu   sync.Mutex               // una construcción de la instantánea a la vez
 
+	taste   atomic.Pointer[taste] // afinidad entre artistas y gustos, para las sugerencias (recommend.go)
+	tasteMu sync.Mutex            // un recálculo a la vez
+
 	// Para el panel de administrador, legibles sin esperar a idxMu.
 	scanning atomic.Bool
 	scanned  atomic.Int64 // fin del último recorrido completo, en segundos
@@ -60,8 +63,12 @@ func (l *Library) Status() (map[string]any, error) {
 	var bytes int64
 	err := l.DB.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT album_dir), COUNT(DISTINCT artist_dir), COALESCE(SUM(dur), 0), COALESCE(SUM(size), 0) FROM tracks`).
 		Scan(&tracks, &albums, &artists, &secs, &bytes)
+	// Qué tanto aciertan las sugerencias: de las que sonaron en los últimos 7 días, cuántas se saltaron antes de los 30 s.
+	var skipped, heard int
+	week := time.Now().Add(-7 * 24 * time.Hour).UnixMilli()
+	l.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM skips WHERE auto = 1 AND at > ?1), (SELECT COUNT(*) FROM plays WHERE auto = 1 AND at > ?1)`, week).Scan(&skipped, &heard)
 	return map[string]any{"max": l.Max, "tracks": tracks, "albums": albums, "artists": artists, "seconds": int64(secs), "bytes": bytes,
-		"scanning": l.scanning.Load(), "scanned": l.scanned.Load()}, err
+		"suggSkipped": skipped, "suggHeard": heard, "scanning": l.scanning.Load(), "scanned": l.scanned.Load()}, err
 }
 
 // Reindex fuerza un recorrido del disco sin esperar el intervalo entre recorridos.

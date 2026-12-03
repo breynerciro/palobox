@@ -245,7 +245,7 @@ func (l *Library) PlaylistAI(w http.ResponseWriter, r *http.Request, u httpx.Use
 		}
 		ai = true
 	}
-	cands := s.similar(aiCandidates, "", func(t *track) bool {
+	cands := s.sample(aiCandidates, func(t *track) bool {
 		if in.from > 0 && (t.Year < in.from || t.Year > in.to) {
 			return false
 		}

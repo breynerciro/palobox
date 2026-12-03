@@ -633,7 +633,7 @@ audio.onerror = () => {
 function count() {
   if (counted || !queue[pos]) return;
   counted = true;
-  api('/api/music/plays', json('POST', { path: queue[pos].path })).catch(() => {});
+  api('/api/music/plays', json('POST', { path: queue[pos].path, auto: !!queue[pos].auto })).catch(() => {});
 }
 
 // Dos barras de avance (mini y pantalla completa) sobre el mismo audio.

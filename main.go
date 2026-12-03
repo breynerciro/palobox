@@ -54,7 +54,7 @@ func open(data string) (*app, error) {
 		admin:  &admin.Handler{DB: db, Data: data, Auth: au, Music: lib},
 		music:  lib,
 		spotdl: &spotdl.Handler{Full: lib.Full, Playlist: lib.ImportPlaylist},
-		jam:    &jam.Hub{Lookup: lib.ByPaths, More: lib.Random, Audio: lib.OpenStream, Alive: au.Alive, DB: db},
+		jam:    &jam.Hub{Lookup: lib.ByPaths, More: lib.Suggest, Audio: lib.OpenStream, Alive: au.Alive, DB: db},
 	}, nil
 }
 

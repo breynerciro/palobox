@@ -135,7 +135,7 @@ try {
     return `${g.data.artists.length} artistas, ${none} sin género`;
   });
 
-  await step('sugerencias: mismo género que la semilla y repartidas', async () => {
+  await step('sugerencias: parecidas a la semilla y repartidas', async () => {
     // Semilla: el artista de merengue con más canciones de la biblioteca.
     const artist = Object.keys(genres).filter((a) => genres[a] === 'tropical/merengue')[0];
     must(artist, 'no hay artistas de merengue');
@@ -143,14 +143,17 @@ try {
     seed = a.data.tracks[0];
     const r = await api('/api/music/radio?path=' + encodeURIComponent(seed.path));
     must(r.status === 200 && r.data.length === 40, `radio ${r.status}, ${r.data?.length} pistas`);
-    const first = r.data.slice(0, 20), per = {};
-    for (const t of first) {
-      must(genres[t.artistPath] === 'tropical/merengue', `sugirió ${t.artistPath} (${genres[t.artistPath] || 'sin género'}) después de un merengue`);
-      must((per[t.artistPath] = (per[t.artistPath] || 0) + 1) <= 2, `tres seguidas de ${t.artistPath}`);
+    const per = {};
+    for (const t of r.data) {
+      // Tropical o su familia afín (popular); un artista sin clasificar solo entra si la gente lo junta con la semilla.
+      const family = (genres[t.artistPath] || '').split('/')[0];
+      must(['tropical', 'popular', ''].includes(family), `sugirió ${t.artistPath} (${genres[t.artistPath]}) después de un merengue`);
+      must((per[t.artistPath] = (per[t.artistPath] || 0) + 1) <= 2, `tres de ${t.artistPath}`);
     }
-    must(r.data.every((t) => (genres[t.artistPath] || '').startsWith('tropical/')), 'salió de la familia tropical');
+    const merengues = r.data.slice(0, 20).filter((t) => genres[t.artistPath] === 'tropical/merengue').length;
+    must(merengues >= 10, `solo ${merengues} merengues entre las primeras 20`);
     must(!r.data.some((t) => t.path === seed.path), 'repitió la semilla');
-    return `tras «${seed.title}» (${artist}): 20 merengues de ${Object.keys(per).length} artistas`;
+    return `tras «${seed.title}» (${artist}): ${merengues} merengues entre las primeras 20, ${Object.keys(per).length} artistas en 40`;
   });
 
   await step('el audio de una canción se entrega', async () => {

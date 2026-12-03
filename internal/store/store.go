@@ -22,7 +22,7 @@ CREATE INDEX IF NOT EXISTS tracks_artist ON tracks(artist_dir);
 CREATE TABLE IF NOT EXISTS likes(user_id INTEGER NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(user_id, path));
 CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT NOT NULL, updated INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id INTEGER NOT NULL, path TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY(playlist_id, path));
-CREATE TABLE IF NOT EXISTS plays(user_id INTEGER NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS plays(user_id INTEGER NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL, auto INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS plays_user ON plays(user_id, path);
 CREATE TABLE IF NOT EXISTS skips(user_id INTEGER NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL, auto INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_uses(user_id INTEGER NOT NULL, at INTEGER NOT NULL);
@@ -53,6 +53,8 @@ func Open(data string) (*sql.DB, error) {
 		"sessions ADD COLUMN ip TEXT NOT NULL DEFAULT ''", "sessions ADD COLUMN agent TEXT NOT NULL DEFAULT ''"} {
 		db.Exec(`ALTER TABLE ` + col)
 	}
+	// Escuchas anteriores a saber si la pista era una sugerencia (auto): cuentan como que no.
+	db.Exec(`ALTER TABLE plays ADD COLUMN auto INTEGER NOT NULL DEFAULT 0`)
 	// Índices anteriores al género: la columna nace vacía y mtime = -1 hace que Sync vuelva a leer las etiquetas.
 	if _, err := db.Exec(`ALTER TABLE tracks ADD COLUMN genre TEXT NOT NULL DEFAULT ''`); err == nil {
 		db.Exec(`UPDATE tracks SET mtime = -1`)

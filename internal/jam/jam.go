@@ -32,8 +32,9 @@ const (
 )
 
 type Hub struct {
-	Lookup func(paths []string) ([]music.Track, error)     // pistas del índice, en el orden pedido
-	More   func(n int, seed string) ([]music.Track, error) // sugerencias parecidas a seed cuando se acaba la cola
+	Lookup func(paths []string) ([]music.Track, error) // pistas del índice, en el orden pedido
+	// More da sugerencias cuando se acaba la cola: parecidas a seeds, sin las de have, para users (music.Suggest).
+	More func(n int, seeds []string, have map[string]bool, users []string) ([]music.Track, error)
 	// Audio abre una pista desde el segundo at para el flujo continuo (stream.go) y dice sus bytes por segundo.
 	Audio func(path string, dur, at float64) (io.ReadCloser, float64, error)
 	Lead  time.Duration // colchón del flujo continuo; 0 = streamLead (las pruebas lo acortan)
@@ -478,32 +479,32 @@ func (h *Hub) extend(r *jamRoom) {
 		for _, t := range r.queue {
 			have[t.Path] = true
 		}
-		// La semilla es lo último que alguien puso, no una sugerencia: así la cola no se va alejando del género con
-		// el que empezó. shortcut: sugg solo crece (una ruta por sugerencia); se vacía sola cuando la sala se cierra.
-		last := r.queue[r.pos].Path
-		for i := len(r.queue) - 1; i >= 0; i-- {
+		// Las semillas son lo último que alguien puso, no sugerencias: así la cola no se va alejando de la música con
+		// la que empezó; varias, para que una canción suelta no la desvíe.
+		// shortcut: sugg solo crece (una ruta por sugerencia); se vacía sola cuando la sala se cierra.
+		var seeds []string
+		for i := len(r.queue) - 1; i >= 0 && len(seeds) < 5; i-- {
 			if !r.sugg[r.queue[i].Path] {
-				last = r.queue[i].Path
-				break
+				seeds = append(seeds, r.queue[i].Path)
 			}
+		}
+		if len(seeds) == 0 {
+			seeds = []string{r.queue[r.pos].Path}
+		}
+		var users []string
+		for _, m := range r.members {
+			users = append(users, m.name)
 		}
 		if r.sugg == nil {
 			r.sugg = map[string]bool{}
 		}
-		// Sin semilla salen al azar: es la salida cuando todo lo parecido ya está en la cola.
-		for _, seed := range []string{last, ""} {
-			more, _ := h.More(40, seed)
-			added := 0
-			for _, t := range more {
-				if added < 20 && !have[t.Path] && len(r.queue) < maxQueue {
-					r.queue = append(r.queue, t)
-					r.sugg[t.Path] = true
-					r.qrev++
-					added++
-				}
-			}
-			if added > 0 {
-				break
+		more, _ := h.More(20, seeds, have, users)
+		for _, t := range more {
+			if !have[t.Path] && len(r.queue) < maxQueue {
+				have[t.Path] = true
+				r.queue = append(r.queue, t)
+				r.sugg[t.Path] = true
+				r.qrev++
 			}
 		}
 	}

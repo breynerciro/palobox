@@ -71,6 +71,41 @@ func (s *snapshot) genreOf(path string) string {
 	return s.genre[fold(dir)]
 }
 
+// Para las sugerencias el idioma no separa géneros: rap en español y hip hop son el mismo, igual rock y pop.
+var sameGenre = map[string]string{"rap/rap-espanol": "rap/hip-hop", "rock/rock-espanol": "rock/rock", "pop/pop-latino": "pop/pop"}
+
+// Familias que se llevan bien: a dónde se va la cola cuando la familia de la semilla no da para más.
+var kin = map[string][]string{
+	"urbano": {"rap", "reggae", "pop"}, "rap": {"urbano", "reggae"}, "reggae": {"urbano", "rap"},
+	"pop": {"urbano", "rock", "electronica"}, "rock": {"pop"}, "electronica": {"pop"},
+	"popular": {"regional", "tropical"}, "regional": {"popular"}, "tropical": {"popular"}, "cristiana": {"pop"},
+}
+
+// closeness dice qué tanto se parecen dos géneros: 2 el mismo (sin importar el idioma), 1,2 la misma familia,
+// 0,5 familias afines, 0 nada o género desconocido.
+func closeness(a, b string) float64 {
+	if a == "" || b == "" {
+		return 0
+	}
+	if g, ok := sameGenre[a]; ok {
+		a = g
+	}
+	if g, ok := sameGenre[b]; ok {
+		b = g
+	}
+	fa, _, _ := strings.Cut(a, "/")
+	fb, _, _ := strings.Cut(b, "/")
+	switch {
+	case a == b:
+		return 2
+	case fa == fb:
+		return 1.2
+	case slices.Contains(kin[fa], fb):
+		return 0.5
+	}
+	return 0
+}
+
 // GenreList da cada artista con su género y de dónde salió (lista, gemini, playlist o vacío si nadie lo ha clasificado).
 func (l *Library) GenreList() (map[string]any, error) {
 	s, err := l.snap()

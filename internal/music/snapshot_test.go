@@ -44,7 +44,7 @@ func sintetica(tb testing.TB, n int) (*Library, httpx.User) {
 			tb.Fatal(err)
 		}
 		if i%50 == 0 {
-			tx.Exec(`INSERT INTO plays VALUES(1, ?, ?)`, p, int64(i))
+			tx.Exec(`INSERT INTO plays(user_id, path, at) VALUES(1, ?, ?)`, p, int64(i))
 			tx.Exec(`INSERT INTO likes VALUES(1, ?, ?)`, p, int64(i))
 			tx.Exec(`INSERT INTO saved VALUES(1, 'album', ?, ?)`, ar+"/"+alb, int64(i))
 			tx.Exec(`INSERT INTO saved VALUES(1, 'artist', ?, ?)`, ar, int64(i))
@@ -209,37 +209,75 @@ func TestInstantaneaSigueAlIndice(t *testing.T) {
 	}
 }
 
-// Las sugerencias siguen el género de la semilla: la mitad de su género, el resto de su familia, y nada de
-// otra familia mientras alcancen. Sin género conocido salen al azar.
-func TestRandomSigueElGenero(t *testing.T) {
+// Las sugerencias siguen a las semillas: primero su género sin importar el idioma, luego su familia y las afines,
+// nunca más de dos por artista, y nada ajeno mientras haya de lo parecido. Sin género conocido igual salen.
+func TestSuggestSigueElGenero(t *testing.T) {
 	l, _ := sintetica(t, 600) // un artista por pista
 	s, _ := l.snap()
 	s.genre = map[string]string{}
 	var seed, sinGenero string
 	for i, tr := range s.tracks {
 		switch {
-		case i < 30:
-			s.genre[fold(tr.ArtistPath)] = "tropical/merengue"
+		case i < 8:
+			s.genre[fold(tr.ArtistPath)] = "rap/rap-espanol"
 			seed = tr.Path
-		case i < 100:
-			s.genre[fold(tr.ArtistPath)] = "tropical/salsa"
-		case i < 200:
+		case i < 14:
 			s.genre[fold(tr.ArtistPath)] = "rap/hip-hop"
+		case i < 20:
+			s.genre[fold(tr.ArtistPath)] = "urbano/regueton" // familia afín al rap
+		case i < 200:
+			s.genre[fold(tr.ArtistPath)] = "tropical/salsa"
 		default:
 			sinGenero = tr.Path
 		}
 	}
-	out, err := l.Random(40, seed)
-	if err != nil || len(out) != 40 {
-		t.Fatalf("Random: %d pistas, %v", len(out), err)
+	have := map[string]bool{s.tracks[0].Path: true}
+	out := s.suggest(20, []string{seed}, have, &taste{}, listener{})
+	if len(out) != 20 {
+		t.Fatalf("%d pistas", len(out))
 	}
 	for i, tr := range out {
-		if g := s.genreOf(tr.Path); tr.Path == seed || !strings.HasPrefix(g, "tropical/") || (i < 20 && g != "tropical/merengue") {
+		g := s.genreOf(tr.Path)
+		// 7 de rap en español (sin la semilla) menos la que ya está en la cola, más 6 de hip hop: 12 primero.
+		if tr.Path == seed || have[tr.Path] || (i < 12 && !strings.HasPrefix(g, "rap/")) || (i >= 12 && i < 18 && g != "urbano/regueton") {
 			t.Fatalf("pista %d: %s (%q)", i, tr.Path, g)
 		}
 	}
-	if out, _ := l.Random(40, sinGenero); len(out) != 40 {
+	if out, _ := l.Suggest(40, []string{sinGenero}, nil, nil); len(out) != 40 {
 		t.Fatalf("sin género: %d pistas", len(out))
+	}
+}
+
+// Lo aprendido del uso manda sobre el género: el artista que la gente junta con la semilla sale primero aunque
+// nadie lo haya clasificado; lo que el oyente saltó o acaba de oír no vuelve, y un artista no llena la cola.
+func TestSuggestAprendeDelUso(t *testing.T) {
+	l, u := sintetica(t, 40) // 40 artistas de una pista
+	s, _ := l.snap()
+	s.genre = map[string]string{}
+	seed, junto, saltada, oida := s.tracks[0], s.tracks[1], s.tracks[2], s.tracks[3]
+	l.DB.Exec(`INSERT INTO users(id, name, pass) VALUES(1, ?, '')`, u.Name)
+	for pl := 10; pl < 13; pl++ { // tres playlists juntan a los cuatro artistas
+		for _, tr := range []track{seed, junto, saltada, oida} {
+			l.DB.Exec(`INSERT INTO playlist_tracks VALUES(?, ?, 0)`, pl, tr.Path)
+		}
+	}
+	l.DB.Exec(`INSERT INTO skips VALUES(1, ?, ?, 1)`, saltada.Path, time.Now().UnixMilli())
+	l.DB.Exec(`INSERT INTO plays(user_id, path, at) VALUES(1, ?, ?)`, oida.Path, time.Now().UnixMilli())
+	ta, err := l.learn(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := ta.near(fold(seed.ArtistPath), fold(junto.ArtistPath)); n <= 0 {
+		t.Fatalf("afinidad %v entre artistas que comparten tres playlists", n)
+	}
+	out := s.suggest(5, []string{seed.Path}, nil, ta, l.listenerOf([]string{u.Name}))
+	if len(out) != 5 || out[0].Path != junto.Path {
+		t.Fatalf("primero %v; quería %s", out, junto.Path)
+	}
+	for _, tr := range out {
+		if tr.Path == oida.Path || tr.Path == saltada.Path {
+			t.Fatalf("volvió %s (recién oída o saltada)", tr.Path)
+		}
 	}
 }
 
@@ -253,6 +291,27 @@ func BenchmarkRandom(b *testing.B) {
 	seed := s.tracks[0].Path
 	b.ResetTimer()
 	for b.Loop() {
-		l.Random(40, seed)
+		l.Suggest(20, []string{seed}, nil, nil)
+	}
+}
+
+// Una playlist variada no vuelve parecidos a artistas de géneros que no se llevan; los que sí, siguen sumando.
+func TestLearnIgnoraListasVariadas(t *testing.T) {
+	l, _ := sintetica(t, 40)
+	s, _ := l.snap()
+	a := func(i int) string { return fold(s.tracks[i].ArtistPath) }
+	for i, g := range []string{"tropical/salsa", "tropical/merengue", "rock/rock", "rap/hip-hop", "rap/rap-espanol", ""} {
+		l.DB.Exec(`INSERT INTO artist_genre VALUES(?, ?, 'gemini')`, a(i), g)
+		l.DB.Exec(`INSERT INTO playlist_tracks VALUES(10, ?, 0)`, s.tracks[i].Path)
+	}
+	ta, err := l.learn(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ta.near(a(0), a(1)) <= 0 || ta.near(a(3), a(4)) <= 0 {
+		t.Fatal("salsa con merengue y rap en español con hip hop deben sumar")
+	}
+	if n := ta.near(a(0), a(2)) + ta.near(a(0), a(3)) + ta.near(a(5), a(0)); n != 0 {
+		t.Fatalf("la lista variada juntó géneros ajenos o al artista sin clasificar: %v", n)
 	}
 }

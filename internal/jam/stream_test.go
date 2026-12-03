@@ -118,7 +118,7 @@ func TestStreamNoDuration(t *testing.T) {
 // flujo en curso no reabre la pista que estaba mandando.
 func TestStreamTrimFullQueue(t *testing.T) {
 	n := 0
-	h := &Hub{More: func(k int, seed string) ([]music.Track, error) {
+	h := &Hub{More: func(k int, _ []string, _ map[string]bool, _ []string) ([]music.Track, error) {
 		var out []music.Track
 		for range k {
 			n++
@@ -229,7 +229,9 @@ func TestStateDoesNotNotify(t *testing.T) {
 func TestViewRepeatAndAuto(t *testing.T) {
 	h := &Hub{
 		Lookup: func(p []string) ([]music.Track, error) { return []music.Track{{Path: p[0], Dur: 60}}, nil },
-		More:   func(int, string) ([]music.Track, error) { return []music.Track{{Path: "sug.mp3", Dur: 60}}, nil },
+		More: func(int, []string, map[string]bool, []string) ([]music.Track, error) {
+			return []music.Track{{Path: "sug.mp3", Dur: 60}}, nil
+		},
 	}
 	if v := cmdView(t, h, `{"device":"anatelefono","op":"start","paths":["a.mp3"],"playing":true,"repeat":2}`); v.Room.Repeat != 2 || v.Room.Auto != nil {
 		t.Fatalf("repeat %d, sugerencias %v; quería 2 y ninguna", v.Room.Repeat, v.Room.Auto)

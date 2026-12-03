@@ -17,7 +17,6 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 
 	"palobox/internal/httpx"
 	"palobox/internal/natsort"
@@ -77,7 +76,12 @@ func (l *Library) build() (*snapshot, error) {
 	}
 	for i := range s.artists {
 		s.artists[i].text = normOf(s.artists[i].Name)
-		s.artists[i].Genre = s.genre[fold(s.artists[i].Path)]
+		// A la interfaz (etiquetas de las playlists) el género le llega sin separar por idioma, como en las sugerencias.
+		g := s.genre[fold(s.artists[i].Path)]
+		if same, ok := sameGenre[g]; ok {
+			g = same
+		}
+		s.artists[i].Genre = g
 		s.artistAt[s.artists[i].Path] = i
 	}
 	// Se comprime una vez por instantánea, al máximo: cada /api/music repetía 2 MB de JSON y su gzip.
@@ -235,41 +239,23 @@ func (l *Library) library(u httpx.User) (*snapshot, []album, []artist, error) {
 	return s, albums, artists, nil
 }
 
-// Random devuelve hasta n pistas para seguir después de seed (una ruta): primero al azar entre las de su
-// género (hasta la mitad), luego entre las de su familia, y de toda la biblioteca solo si no alcanzan. Sin
-// seed, o si su artista no tiene género, todas salen al azar. Reparte: dos por artista mientras haya de dónde.
-func (l *Library) Random(n int, seed string) ([]Track, error) {
-	s, err := l.snap()
-	if err != nil {
-		return nil, err
-	}
-	return s.similar(n, seed, nil), nil
-}
-
-// similar es Random sobre las pistas que cumplen keep (nil = todas).
-func (s *snapshot) similar(n int, seed string, keep func(t *track) bool) []Track {
+// sample devuelve hasta n pistas al azar entre las que cumplen keep (nil = todas), dos por artista mientras haya
+// de dónde: sin el tope, un artista con muchas canciones llena la lista.
+func (s *snapshot) sample(n int, keep func(t *track) bool) []Track {
 	out, used, perArtist := []Track{}, map[int]bool{}, map[string]int{}
 	perm := rand.Perm(len(s.tracks))
-	fill := func(max int, ok func(genre string) bool) {
-		for _, each := range []int{2, len(perm)} { // sin el tope, un artista con muchas canciones llena la cola
-			for _, i := range perm {
-				if len(out) >= max {
-					return
-				}
-				t := s.tracks[i]
-				if !used[i] && t.Path != seed && perArtist[t.ArtistPath] < each && ok(s.genreOf(t.Path)) && (keep == nil || keep(&t)) {
-					used[i] = true
-					perArtist[t.ArtistPath]++
-					out = append(out, t)
-				}
+	for _, each := range []int{2, len(perm)} {
+		for _, i := range perm {
+			if len(out) >= n {
+				return out
+			}
+			t := s.tracks[i]
+			if !used[i] && perArtist[t.ArtistPath] < each && (keep == nil || keep(&t)) {
+				used[i] = true
+				perArtist[t.ArtistPath]++
+				out = append(out, t)
 			}
 		}
 	}
-	if g := s.genreOf(seed); g != "" {
-		family, _, _ := strings.Cut(g, "/")
-		fill(n/2, func(x string) bool { return x == g })
-		fill(n, func(x string) bool { return strings.HasPrefix(x, family+"/") })
-	}
-	fill(n, func(string) bool { return true })
 	return out
 }

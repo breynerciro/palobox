@@ -213,8 +213,12 @@ function musicSection(m) {
   scan.onclick = async () => {
     if (await send('/api/admin/music/reindex', { method: 'POST' }, 'Escaneando la biblioteca. Las canciones nuevas aparecen en unos minutos.')) scan.disabled = true;
   };
+  const sugg = m.suggSkipped + m.suggHeard;
   return [
     el('div', { className: 'section-head' }, heading('Biblioteca de música'), scan),
+    el('p', { className: 'muted note', textContent: sugg
+      ? `Sugerencias en 7 días: ${plural(sugg, 'sonó', 'sonaron')} y se ${m.suggSkipped === 1 ? 'saltó' : 'saltaron'} ${m.suggSkipped} (${Math.round(100 * m.suggSkipped / sugg)} %).`
+      : 'Aún no hay sugerencias medidas en los últimos 7 días.' }),
     el('ul', { className: 'list' }, el('li', {}, usageRow('audio', 'music',
       joinText(m.max ? `${m.tracks.toLocaleString('es-CO')} de ${m.max.toLocaleString('es-CO')} canciones` : plural(m.tracks, 'canción', 'canciones'), plural(m.albums, 'álbum', 'álbumes'), plural(m.artists, 'artista', 'artistas')),
       joinText(size(m.bytes), m.seconds && fmtLong(m.seconds), m.scanning ? 'Escaneando ahora' : m.scanned ? `Escaneada ${since(m.scanned)}` : 'Aún sin escanear')))),

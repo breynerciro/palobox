@@ -70,7 +70,7 @@ func TestSencilloPasaAlAlbum(t *testing.T) {
 	l.exec(t, `UPDATE tracks SET dur = 200 WHERE path = ?`, delAlbum)
 	l.exec(t, `UPDATE tracks SET dur = 202.5 WHERE path = ?`, sencillo)
 	l.exec(t, `INSERT INTO likes VALUES(1, ?, 1), (2, ?, 1), (2, ?, 2)`, sencillo, sencillo, delAlbum)
-	l.exec(t, `INSERT INTO plays VALUES(1, ?, 1)`, sencillo)
+	l.exec(t, `INSERT INTO plays(user_id, path, at) VALUES(1, ?, 1)`, sencillo)
 	l.exec(t, `INSERT INTO playlist_tracks VALUES(7, ?, 0)`, sencillo)
 	l.exec(t, `INSERT INTO saved VALUES(1, 'album', 'Penyair/Nada', 1), (2, 'album', 'Penyair/Nada', 1), (2, 'album', 'Penyair/La Ley del Todo', 1)`)
 	l.dedupe()
@@ -198,7 +198,7 @@ func TestSencilloConOtraDuracionPasaAlAlbum(t *testing.T) {
 	l.exec(t, `UPDATE tracks SET dur = 232`)
 	l.exec(t, `UPDATE tracks SET dur = 244 WHERE path = ?`, sencillo)
 	l.exec(t, `INSERT INTO likes VALUES(1, ?, 1)`, sencillo)
-	l.exec(t, `INSERT INTO plays VALUES(1, ?, 1)`, sencillo)
+	l.exec(t, `INSERT INTO plays(user_id, path, at) VALUES(1, ?, 1)`, sencillo)
 	l.dedupe()
 	if existe(l, sencillo) || existe(l, "Alcolirykoz/Changó") || !existe(l, delAlbum) {
 		t.Fatal("debía quedar solo la versión del álbum")

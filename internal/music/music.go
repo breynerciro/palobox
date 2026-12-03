@@ -257,10 +257,10 @@ func (l *Library) Artist(w http.ResponseWriter, r *http.Request, u httpx.User) e
 	return httpx.WriteJSON(w, 200, map[string]any{"saved": followed[dir], "path": dir, "name": dir, "albums": mine, "tracks": ts, "popular": popular})
 }
 
-// Radio sugiere qué sigue cuando se acaba la cola: pistas parecidas a ?path= (ver Random); sin él, al azar.
+// Radio sugiere pistas parecidas a ?path= (ver Suggest); sin él, por el gusto del usuario (la fila de Inicio).
 func (l *Library) Radio(w http.ResponseWriter, r *http.Request, u httpx.User) error {
 	l.fresh()
-	ts, err := l.Random(40, r.URL.Query().Get("path"))
+	ts, err := l.Suggest(40, []string{r.URL.Query().Get("path")}, nil, []string{u.Name})
 	if err != nil {
 		return err
 	}
@@ -295,7 +295,10 @@ func (l *Library) LikeDelete(w http.ResponseWriter, r *http.Request, u httpx.Use
 
 // played registra una escucha; la interfaz la envía a los 30 s o al terminar la pista.
 func (l *Library) Played(w http.ResponseWriter, r *http.Request, u httpx.User) error {
-	var in struct{ Path string }
+	var in struct {
+		Path string
+		Auto bool // era una sugerencia: con los saltos da qué tanto aciertan (admin)
+	}
 	if err := httpx.ReadJSON(w, r, &in); err != nil {
 		return err
 	}
@@ -304,14 +307,13 @@ func (l *Library) Played(w http.ResponseWriter, r *http.Request, u httpx.User) e
 		return err
 	}
 	// Con la música sonando en dos dispositivos de la cuenta llegan dos escuchas seguidas: cuenta una.
-	_, err = l.DB.Exec(`INSERT INTO plays(user_id, path, at) SELECT ?1, ?2, ?3
-		WHERE NOT EXISTS(SELECT 1 FROM plays WHERE user_id = ?1 AND path = ?2 AND at > ?3 - 30000)`, u.ID, rel, time.Now().UnixMilli())
+	_, err = l.DB.Exec(`INSERT INTO plays(user_id, path, at, auto) SELECT ?1, ?2, ?3, ?4
+		WHERE NOT EXISTS(SELECT 1 FROM plays WHERE user_id = ?1 AND path = ?2 AND at > ?3 - 30000)`, u.ID, rel, time.Now().UnixMilli(), in.Auto)
 	return err
 }
 
 // Skipped registra que el usuario pasó a otra canción antes de los 30 s (auto: era una sugerencia, no algo que
 // él puso). Es la señal para medir si las sugerencias aciertan.
-// shortcut: por ahora solo se guarda; cuando haya historial, que Random evite lo que más se salta.
 func (l *Library) Skipped(w http.ResponseWriter, r *http.Request, u httpx.User) error {
 	var in struct {
 		Path string
