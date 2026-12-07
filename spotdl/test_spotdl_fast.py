@@ -58,6 +58,30 @@ class CacheTest(unittest.TestCase):
         self.assertEqual(viejo.consultar(), "token-2")
         self.assertEqual(Cliente().consultar(), "token-2")
 
+    def test_solo_musica_en_enlaces_de_youtube(self):
+        import youtube
+
+        class Yo:  # el AudioProvider: baja con los datos que ya se pidieron
+            class audio_handler:
+                @staticmethod
+                def process_ie_result(data, download):
+                    return {**data, "bajado": download}
+
+        pedidos = []
+
+        def consultar(_self, url, download=False):
+            pedidos.append((url, download))
+            return {"categories": ["Education"] if "charla" in url else ["Music"], "channel": "Canal"}
+
+        meta = spotdl_fast.only_music(consultar, ValueError, youtube.music)
+        with self.assertRaises(ValueError) as e:
+            meta(Yo(), "https://www.youtube.com/watch?v=charla", download=True)
+        self.assertTrue(str(e.exception).startswith("Not music"))
+        self.assertTrue(results.permanent("AudioProviderError", str(e.exception)))  # no se reintenta
+        self.assertEqual(pedidos, [("https://www.youtube.com/watch?v=charla", False)])  # sin bajar el audio
+        self.assertTrue(meta(Yo(), "https://www.youtube.com/watch?v=cancion", download=True)["bajado"])
+        self.assertEqual(pedidos[1:], [("https://www.youtube.com/watch?v=cancion", False)])  # una sola consulta
+
     def test_solo_fuentes_oficiales(self):
         self.assertTrue(spotdl_fast.official({"channel": "Carin Leon", "channel_is_verified": True}))
         self.assertTrue(spotdl_fast.official({"channel": "Noiseferatu - Topic"}))  # audio oficial de YouTube Music

@@ -73,7 +73,7 @@ def permanent(kind, message):
     Downloader.search), yt-dlp sin datos del video, o un video que no es de un canal oficial
     (spotdl_fast.py). Lo demás (YT-DLP download error, ffmpeg, metadatos, red) suele ceder al reintentar."""
     return kind == "LookupError" or (
-        kind == "AudioProviderError" and message.startswith(("No metadata found", "Unofficial source")))
+        kind == "AudioProviderError" and message.startswith(("No metadata found", "Unofficial source", "Not music")))
 
 
 def failures_from(path, names=None):
@@ -94,6 +94,8 @@ def failures_from(path, names=None):
             continue
         url = m.group(1)
         out.append({"url": url, "name": (names or {}).get(url, ""), "retry": not permanent(m.group(2), m.group(3))})
+        if m.group(3).startswith("Not music"):  # de una lista de YouTube: un video que no es una canción
+            out[-1]["notmusic"] = True
     return out
 
 
@@ -148,6 +150,13 @@ def finished(title, url, failed, run_failed):
     if not failed:
         return "finished", row_text(failed), f"No se pudo descargar «{name}». Puedes pedirla de nuevo más tarde."
     n = len(failed)
+    if all(f.get("notmusic") for f in failed):  # videos de YouTube que no son música: no se descargan
+        if links.single(url):
+            return "finished", row_text(failed), f"«{name}» no es música: solo se descargan canciones."
+        names = names_text(failed)
+        what = "1 video" if n == 1 else f"{n} videos"
+        verb = "no es música y no se descargó" if n == 1 else "no son música y no se descargaron"
+        return "finished", row_text(failed), f"{what} de «{name}» {verb}" + (f": {names}." if names else ".")
     gone = not any(f["retry"] for f in failed)
     verb = ("no está disponible" if n == 1 else "no están disponibles") if gone else (
         "no se pudo descargar" if n == 1 else "no se pudieron descargar")

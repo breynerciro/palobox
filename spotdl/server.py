@@ -12,6 +12,7 @@ petición debe traer el token del módulo (Authorization: Bearer) y la identidad
 usuario que la app ya autenticó (X-PaloBox-User, X-PaloBox-Admin).
 """
 
+import concurrent.futures
 import dataclasses
 import hmac
 import http.server
@@ -388,6 +389,9 @@ class Runner:
             return [{"url": "", "name": "", "retry": youtube.retryable(error)}], False, 0, []
         try:
             title, songs, gone = youtube.plan(json.loads(out))
+        except youtube.NotMusic as exc:
+            log.info("trabajo %s: no es música: %s", jid, exc)
+            return [{"url": "", "name": str(exc), "retry": False, "notmusic": True}], False, 0, []
         except (ValueError, youtube.Unavailable) as exc:
             log.error("trabajo %s: enlace de YouTube sin audio: %s", jid, exc)
             return [{"url": "", "name": "", "retry": False}], False, 0, []
@@ -407,6 +411,9 @@ class Runner:
             todo, skipped = songs, 0
         if not todo:
             return missing, False, len(skipped), names
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:  # la carátula más grande que exista, solo de lo que se baja
+            for song, url in zip(todo, pool.map(youtube.best_cover, [s["song_id"] for s in todo])):
+                song["cover_url"] = url
         with open(todofile, "w", encoding="utf-8") as f:
             json.dump(todo, f, ensure_ascii=False)
         log.info("trabajo %s: %d por bajar, %d ya en la biblioteca", jid, len(todo), len(skipped))

@@ -148,6 +148,14 @@ Una lista `OLAK5uy_…` es un álbum de YouTube Music: sus canciones van juntas 
 saltan y se avisan al final. Un directo o un video que ya no existe termina el trabajo sin
 reintento (es «no está disponible», no un fallo transitorio).
 
+Solo se descarga música. YouTube clasifica cada video en una categoría: pasa el de categoría «Music»,
+el que YouTube Music tiene como canción (`track`) o el de un canal «- Topic»; lo demás (una charla, un
+tutorial) termina con el aviso «no es música». Un video suelto se decide con los datos que yt-dlp ya
+trajo. En una lista la categoría no viene en la lista plana, así que cada video se decide al bajarlo,
+con los datos que spotDL pide de todas formas antes del audio (`only_music` en `spotdl_fast.py`):
+clasificar no cuesta consultas de más y de un video que no es música no se baja el audio (medido: 10
+videos rechazados en 13 s). Si YouTube deja de entregar la categoría, todo pasa como antes.
+
 Como el video lo eligió la persona, no se le exige canal oficial: por eso ese trabajo corre con
 `PALOBOX_EXPLICIT=1` (ver «Primero la fuente oficial»). Una lista queda además como playlist en
 Tu biblioteca, igual que una de Spotify. Para no saltar una versión distinta por error, en

@@ -65,6 +65,19 @@ class ResultadoTest(unittest.TestCase):
         self.assertEqual(results.failures_from(path, {yt: "A — B"}),
                          [{"url": yt, "name": "A — B", "retry": True}])
 
+    def test_videos_que_no_son_musica(self):
+        f = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
+        self.addCleanup(os.remove, f.name)
+        f.write("https://www.youtube.com/watch?v=aaaaaaaaaaa - AudioProviderError: Not music: ['Education'] - https://www.youtube.com/watch?v=aaaaaaaaaaa\n")
+        f.close()
+        fallidas = results.failures_from(f.name, {"https://www.youtube.com/watch?v=aaaaaaaaaaa": "Charla — Canal"})
+        self.assertEqual(fallidas, [{"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "name": "Charla — Canal", "retry": False, "notmusic": True}])
+        lista = "https://www.youtube.com/playlist?list=PL1234567890abcdef"
+        self.assertEqual(results.outcome("Mix", lista, fallidas, False, 1, 3)[2], "1 video de «Mix» no es música y no se descargó: Charla — Canal.")
+        suelto = [{"url": "", "name": "Qué es una red neuronal", "retry": False, "notmusic": True}]
+        self.assertEqual(results.outcome("", "https://www.youtube.com/watch?v=aaaaaaaaaaa", suelto, False, 1, 3),
+                         ("finished", "1 canción no se pudo descargar: Qué es una red neuronal", "«Qué es una red neuronal» no es música: solo se descargan canciones."))
+
     def test_reglas_de_resultado(self):
         url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
         trans = {"url": "u", "name": "A — B", "retry": True}

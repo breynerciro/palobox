@@ -111,6 +111,25 @@ def only_official(fn, error):
     return wrap
 
 
+def only_music(fn, error, is_music):
+    """Envuelve AudioProvider.get_download_metadata para un enlace de YouTube que pegó la persona: primero los
+    datos del video (traen la categoría) y solo si es música se baja el audio, con esos mismos datos. Clasificar
+    no cuesta ninguna consulta de más: son los datos que la descarga pedía de todas formas."""
+
+    def wrap(self, url, download=False):
+        data = fn(self, url, False)
+        if not is_music(data):
+            raise error(f"Not music: {data.get('categories')} - {url}")
+        if not download:
+            return data
+        try:
+            return self.audio_handler.process_ie_result(copy.deepcopy(data), download=True)
+        except Exception:  # pylint: disable=broad-except
+            return fn(self, url, True)  # con esos datos no bajó (enlace vencido): el camino de siempre
+
+    return wrap
+
+
 def pick_official(entries, name, artists, duration):
     """De los resultados de una búsqueda en YouTube, el video oficial de la canción: canal verificado del
     propio artista (el nombre de uno está en el del canal, o al revés) y el título nombra la canción. Entre
@@ -211,4 +230,8 @@ if __name__ == "__main__":
     if keep_official():
         AudioProvider.get_download_metadata = only_official(AudioProvider.get_download_metadata, AudioProviderError)
         AudioProvider.search = second_chance(AudioProvider.search, youtube_official)
+    elif os.environ.get("PALOBOX_EXPLICIT") == "1":
+        from youtube import music
+
+        AudioProvider.get_download_metadata = only_music(AudioProvider.get_download_metadata, AudioProviderError, music)
     sys.exit(console_entry_point())

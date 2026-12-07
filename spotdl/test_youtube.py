@@ -2,6 +2,7 @@
 """Pruebas del plan .spotdl armado con los datos de yt-dlp (sin red)."""
 
 import unittest
+import unittest.mock
 
 import youtube
 
@@ -119,10 +120,26 @@ class EntryTest(unittest.TestCase):
         self.assertEqual([s["tracks_count"] for s in songs], [2, 2])
         self.assertEqual([s["list_position"] for s in songs], [1, 2])
 
-    def test_portada_de_una_lista_plana(self):
-        info = {"id": "abc", "title": "A - B", "thumbnails": [{"url": "https://i.ytimg.com/chica.jpg"}, {"url": "https://i.ytimg.com/grande.jpg"}]}
-        self.assertEqual(youtube.entry(info)["cover_url"], "https://i.ytimg.com/grande.jpg")
-        self.assertIsNone(youtube.entry({"id": "abc", "title": "A - B"})["cover_url"])
+    def test_portada_siempre_jpg(self):
+        # yt-dlp prefiere la WebP, que la app no puede leer dentro del M4A: se pide la JPG del mismo video.
+        info = {"id": "Fo89b8zAIE4", "title": "A - B", "thumbnail": "https://i.ytimg.com/vi_webp/Fo89b8zAIE4/maxresdefault.webp"}
+        self.assertEqual(youtube.entry(info)["cover_url"], "https://i.ytimg.com/vi/Fo89b8zAIE4/hqdefault.jpg")
+        vistas = []
+
+        class Resp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def abrir(req, timeout=0):
+            vistas.append(req.full_url)
+            if "maxres" in req.full_url:
+                raise OSError("404")
+            return Resp()
+
+        with unittest.mock.patch("urllib.request.urlopen", abrir):
+            self.assertEqual(youtube.best_cover("abc"), "https://i.ytimg.com/vi/abc/sddefault.jpg")
+        self.assertEqual(len(vistas), 2)
 
     def test_album_de_youtube_music_y_repetidas(self):
         info = {
@@ -140,6 +157,17 @@ class EntryTest(unittest.TestCase):
         # Una lista cualquiera (PL…) no es un álbum: cada canción va como sencillo.
         info["id"] = "PL1234567890abcdef"
         self.assertEqual([s["album_name"] for s in youtube.plan(info)[1]], ["Da Funk", "Musique"])
+
+    def test_solo_musica(self):
+        self.assertTrue(youtube.music({"categories": ["Music"]}))
+        self.assertFalse(youtube.music({"categories": ["Education"]}))
+        self.assertTrue(youtube.music({"categories": ["People & Blogs"], "track": "Canción"}))  # YouTube Music la tiene
+        self.assertTrue(youtube.music({"categories": ["Entertainment"], "channel": "Daft Punk - Topic"}))
+        self.assertTrue(youtube.music({"id": "abc", "title": "x"}))  # lista plana: sin categorías no se sabe aún
+        with self.assertRaises(youtube.NotMusic) as e:
+            youtube.plan({"id": "abc", "title": "Qué es una red neuronal (4K)", "categories": ["Education"]})
+        self.assertEqual(str(e.exception), "Qué es una red neuronal")
+        self.assertEqual(len(youtube.plan({"id": "abc", "title": "A - B", "categories": ["Music"]})[1]), 1)
 
     def test_video_suelto(self):
         title, songs, gone = youtube.plan({"id": "abc", "title": "Daft Punk - One More Time", "uploader": "Daft Punk"})

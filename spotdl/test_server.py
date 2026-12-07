@@ -105,6 +105,12 @@ for i in range(1, 4):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        cover = mock.patch("youtube.best_cover", lambda vid: f"https://i.ytimg.com/vi/{vid}/sddefault.jpg")  # sin red
+        cover.start()
+        self.addCleanup(cover.stop)
+        cover = mock.patch("youtube.best_cover", lambda vid: f"https://i.ytimg.com/vi/{vid}/sddefault.jpg")  # sin red
+        cover.start()
+        self.addCleanup(cover.stop)
         self.data = os.path.join(self.tmp.name, "data")
         self.bin = os.path.join(self.tmp.name, "fake-spotdl")
         self.yt = os.path.join(self.tmp.name, "fake-ytdlp")
@@ -370,6 +376,8 @@ for i, u in enumerate(songs, 1):
         self.assertEqual(cancion["name"], "Never Gonna Give You Up")
         self.assertEqual((cancion["artist"], cancion["album_name"]), ("Rick Astley", "Never Gonna Give You Up"))
         self.assertEqual(cancion["album_id"], "")  # no None: spotDL no vuelve a Spotify a completarla
+        self.assertEqual(cancion["cover_url"], "https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg")  # JPG, la más grande que hay
+        self.assertEqual(cancion["cover_url"], "https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg")  # JPG, la más grande que hay
         self.assertEqual((cancion["tracks_count"], cancion["track_number"]), (1, 1))
         self.assertEqual(llamada["explicit"], "1")
         # Ningún paso de Spotify: ni save ni config de credenciales.

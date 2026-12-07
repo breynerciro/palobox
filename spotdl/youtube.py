@@ -15,6 +15,7 @@ Con un enlace de video, yt-dlp entrega los metadatos de YouTube Music si el vide
 import collections
 import re
 import unicodedata
+import urllib.request
 
 # Ruido de los títulos de YouTube: «(Official Video)», «( Video Lyric )», «(Performance Video)», «(4K)»…
 # El paréntesis se quita solo si todas sus palabras son de formato, en cualquier orden. No se quita
@@ -40,6 +41,20 @@ GONE = re.compile(
 
 class Unavailable(Exception):
     """El enlace no tiene audio que bajar (directo, video borrado, sin datos): no se reintenta."""
+
+
+class NotMusic(Unavailable):
+    """El video no es música (YouTube lo clasifica en otra categoría): no se descarga."""
+
+
+def music(info):
+    """¿YouTube lo tiene como música? Categoría «Music», canción de YouTube Music (track) o canal «- Topic».
+    Sin categorías no se puede saber (entrada de una lista plana, o YouTube deja de darlas): pasa, y la de
+    una lista se revisa al bajarla, cuando spotDL pide sus datos completos (spotdl_fast.py)."""
+    cats = info.get("categories")
+    if not cats:
+        return True
+    return "Music" in cats or bool(info.get("track")) or str(info.get("channel") or "").endswith(" - Topic")
 
 
 def clean(text):
@@ -119,10 +134,27 @@ def _date(info):
     return f"{raw[:4]}-{raw[4:6]}-{raw[6:]}" if re.fullmatch(r"\d{8}", raw) else ""
 
 
-def cover(info):
-    """La portada: un video trae `thumbnail`; una entrada de lista plana solo `thumbnails` (la última es la más grande)."""
-    thumbs = [t.get("url") for t in info.get("thumbnails") or [] if isinstance(t, dict) and t.get("url")]
-    return info.get("thumbnail") or (thumbs[-1] if thumbs else None)
+# Las miniaturas de un video, de mayor a menor. Siempre en JPG: yt-dlp prefiere la WebP, y spotDL la guarda en el
+# M4A marcada como JPEG, así que la app no la puede leer y la canción queda sin carátula. hqdefault existe siempre;
+# las grandes, solo si el video se subió con esa resolución.
+COVERS = ("maxresdefault", "sddefault", "hqdefault")
+
+
+def covers(vid):
+    return [f"https://i.ytimg.com/vi/{vid}/{name}.jpg" for name in COVERS]
+
+
+def best_cover(vid, timeout=5):
+    """La miniatura más grande que de verdad existe (una petición HEAD por candidata)."""
+    urls = covers(vid)
+    for url in urls[:-1]:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=timeout) as r:
+                if r.status == 200:
+                    return url
+        except OSError:  # 404 o sin red: la siguiente
+            continue
+    return urls[-1]
 
 
 def entry(info, position=1, total=1, channel=""):
@@ -161,7 +193,7 @@ def entry(info, position=1, total=1, channel=""):
         "publisher": uploader,
         "url": url,
         "download_url": url,
-        "cover_url": cover(info),
+        "cover_url": covers(vid)[-1] if vid else None,  # el servicio la cambia por la más grande que exista
         "list_name": None,
         "list_url": None,
         "list_position": position if total > 1 else None,
@@ -207,6 +239,8 @@ def plan(info):
         return title, out, gone
     if not info.get("id") or not info.get("title"):
         raise Unavailable("yt-dlp no devolvió datos del video")
+    if not music(info):
+        raise NotMusic(clean(info["title"]))
     song = entry(info)
     return f"{song['artist']} - {song['name']}", [song], 0
 
