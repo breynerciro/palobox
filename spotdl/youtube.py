@@ -245,11 +245,20 @@ def plan(info):
     return f"{song['artist']} - {song['name']}", [song], 0
 
 
-def fetch_argv(binary, url, cookie_file=""):
-    """Cómo pedirle a yt-dlp los metadatos del enlace (planos si es una lista)."""
+AUDIO = "234/bestaudio[ext=m4a]/bestaudio/best"  # el formato que se baja; server.py explica por qué el 234 va primero
+
+
+def fetch_argv(binary, url, cookie_file="", lean=False):
+    """Cómo pedirle a yt-dlp los metadatos del enlace (planos si es una lista). lean: la consulta corta de un
+    video, con el único cliente de YouTube que hace falta y solo si trae el audio en HLS (la mitad del tiempo;
+    spotdl_fast.py, quick). Si falla, se repite sin lean."""
     argv = [binary, "--dump-single-json", "--no-warnings", "--no-progress"]
     if "/playlist" in url:
         argv.append("--flat-playlist")
+    elif lean:
+        argv += ["-f", "234", "--extractor-args", "youtube:player_client=visionos"]
+    else:  # con el mismo formato de la descarga, o YouTube rechaza (403) esos datos al reutilizarlos para bajar
+        argv += ["-f", AUDIO]
     if cookie_file:
         argv += ["--cookies", cookie_file]
     return argv + [url]

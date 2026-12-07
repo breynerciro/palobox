@@ -186,10 +186,14 @@ class EntryTest(unittest.TestCase):
     def test_argv(self):
         self.assertEqual(
             youtube.fetch_argv("yt-dlp", "https://www.youtube.com/watch?v=x", "/tmp/c.txt"),
-            ["yt-dlp", "--dump-single-json", "--no-warnings", "--no-progress", "--cookies", "/tmp/c.txt",
+            ["yt-dlp", "--dump-single-json", "--no-warnings", "--no-progress", "-f", youtube.AUDIO, "--cookies", "/tmp/c.txt",
              "https://www.youtube.com/watch?v=x"],
         )
         self.assertIn("--flat-playlist", youtube.fetch_argv("yt-dlp", "https://www.youtube.com/playlist?list=PL1234567890abcdef"))
+        self.assertIn(youtube.AUDIO, youtube.fetch_argv("yt-dlp", "https://www.youtube.com/watch?v=x"))
+        corta = youtube.fetch_argv("yt-dlp", "https://www.youtube.com/watch?v=x", lean=True)
+        self.assertEqual(corta[4:8], ["-f", "234", "--extractor-args", "youtube:player_client=visionos"])
+        self.assertNotIn("--extractor-args", youtube.fetch_argv("yt-dlp", "https://www.youtube.com/playlist?list=PL1234567890abcdef", lean=True))
 
 
 if __name__ == "__main__":

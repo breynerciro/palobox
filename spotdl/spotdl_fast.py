@@ -20,10 +20,14 @@ trabajo concreto: cuando la persona pegó el enlace de YouTube, ese video manda 
 Lo demás es spotDL tal cual.
 """
 import copy
+import dataclasses
+import json
 import os
 import re
 import sys
+import tempfile
 import threading
+import time
 
 from library import norm  # la misma comparación que el filtro del servicio; no arrastra dependencias
 
@@ -54,7 +58,208 @@ def shared(fn, names):
         out = fn(self, *args, **kwargs)
         for name in names:
             setattr(type(self), name, getattr(self, name))
+        remember(type(self))
         return out
+
+    return wrap
+
+
+# Lo que se averigua de Spotify y sirve por horas, guardado entre procesos (cada trabajo arranca dos): la sesión
+# (tokens) y el identificador de cada consulta, que spotapi saca del JavaScript del reproductor web. Averiguarlo
+# costaba unos 4 s por trabajo. server.py borra el archivo si un plan falla, por si Spotify cambió algo.
+KEPT = os.path.join(os.environ.get("XDG_CACHE_HOME") or tempfile.gettempdir(), "palobox-spotify.json")
+SESSION = ("access_token", "client_id", "access_token_expires_at_ms", "js_pack", "server_cfg", "client_version", "device_id", "client_token")
+
+
+def kept(path=None):
+    try:
+        with open(path or KEPT, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def keep(change, path=None):
+    """Aplica change(data) a lo guardado y lo escribe de una (otro proceso puede estar leyendo)."""
+    path = path or KEPT
+    data = kept(path)
+    change(data)
+    try:
+        tmp = f"{path}.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError):
+        pass  # sin disco o con algo que no es JSON: se averigua de nuevo la próxima vez
+
+
+def stored(fn, ttl=12 * 3600, path=None):
+    """Envuelve BaseClient.part_hash(nombre de la consulta): lo guarda en disco unas horas."""
+
+    def wrap(self, name):
+        hit = (kept(path).get("hash") or {}).get(name)
+        if hit and time.time() - hit[1] < ttl:
+            return hit[0]
+        value = fn(self, name)
+        keep(lambda d: d.setdefault("hash", {}).__setitem__(name, [value, time.time()]), path)
+        return value
+
+    return wrap
+
+
+def restore(cls, path=None, now=None):
+    """Deja en la clase la sesión guardada, si su token todavía vale un rato. Dice si lo hizo."""
+    session = kept(path).get("session") or {}
+    left = float(session.get("access_token_expires_at_ms") or 0) / 1000 - (now or time.time())
+    if left < 120 or any(name not in session for name in SESSION):
+        return False
+    for name in SESSION:
+        setattr(cls, name, session[name])
+    return True
+
+
+def remember(cls, path=None):
+    """Guarda la sesión que quedó en la clase, cuando ya está completa (shared la va llenando por partes)."""
+    session = {name: getattr(cls, name, None) for name in SESSION}
+    if all(isinstance(v, (str, int, float, dict)) and v for v in session.values()):
+        keep(lambda d: d.__setitem__("session", session), path)
+
+
+def ahead(track):
+    """Envuelve Spotify.track: apenas llega la pista, su artista y su álbum se piden a la vez por detrás. spotDL
+    los pide después uno tras otro; con la caché de cached espera las respuestas que ya vienen en camino."""
+
+    def wrap(self, *args, **kwargs):
+        meta = track(self, *args, **kwargs)
+        try:
+            jobs = [(self.artist, meta["artists"][0]["id"]), (self.album, meta["album"]["id"])]
+        except (KeyError, IndexError, TypeError):
+            return meta
+
+        def quiet(fn, key):
+            try:
+                fn(key)
+            except Exception:  # pylint: disable=broad-except
+                pass  # spotDL lo pedirá él mismo y manejará el error
+
+        for fn, key in jobs:
+            threading.Thread(target=quiet, args=(fn, key), daemon=True).start()
+        return meta
+
+    return wrap
+
+
+# Reproducciones de cada resultado de YouTube Music, por id de video. La búsqueda ya las trae («3.7B», «298K») pero
+# spotDL no las lee: para desempatar entre candidatos pedía los datos completos de cada uno, uno tras otro (medido:
+# 5 consultas de 2,5 a 3,6 s en «Blinding Lights»). Con ellas a la mano no consulta ninguno.
+VIEWS = {}
+
+
+def plays(text):
+    """Reproducciones como número. spotDL consulta YouTube Music en alemán: «3,7 Mrd.», «165 Mio.», «12.321
+    Wiedergaben»; en inglés serían «3.7B», «298K». Lo que no se entienda, 0 (spotDL consultará el video como antes)."""
+    m = re.match(r"\s*([\d.,]+)\s*([A-Za-z]*)", str(text or "").replace("\xa0", " "))
+    if not m:
+        return 0
+    number, unit = m.group(1), m.group(2).lower()
+    scale = {"k": 1e3, "m": 1e6, "b": 1e9, "tsd": 1e3, "mio": 1e6, "mrd": 1e9}.get(unit, 1)
+    # en inglés el punto es decimal («3.7B»); en alemán separa miles («12.321») y la coma es el decimal («3,7»)
+    number = number.replace(",", "") if unit in ("k", "m", "b") else number.replace(".", "").replace(",", ".")
+    try:
+        return int(float(number) * scale)
+    except ValueError:
+        return 0
+
+
+def note_views(search):
+    """Envuelve YTMusic.search: anota las reproducciones de cada resultado."""
+
+    def wrap(self, *args, **kwargs):
+        out = search(self, *args, **kwargs)
+        for r in out or []:
+            if isinstance(r, dict) and r.get("videoId"):
+                VIEWS[r["videoId"]] = plays(r.get("views"))
+        return out
+
+    return wrap
+
+
+def with_views(get_results):
+    """Envuelve YouTubeMusic.get_results: cada resultado sale con sus reproducciones."""
+
+    def wrap(self, *args, **kwargs):
+        return [
+            dataclasses.replace(r, views=VIEWS[r.result_id]) if not r.views and VIEWS.get(r.result_id) else r
+            for r in get_results(self, *args, **kwargs)
+        ]
+
+    return wrap
+
+
+# Búsquedas de YouTube Music que ya van en camino: (texto, opciones) → resultado pendiente. spotDL hace hasta tres
+# por canción, una tras otra (por ISRC, entre canciones y entre videos; medido: de 2 a 4 s). Se lanzan a la vez
+# y spotDL las recoge en su orden de siempre: decide igual, sin esperar cada una.
+AHEAD = {}
+
+
+def asked(term, options):
+    return term, tuple(sorted(options.items()))
+
+
+def queries(provider, song):
+    """Las búsquedas que AudioProvider.search hará para la canción, con los mismos textos y opciones."""
+    from spotdl.utils.formatter import create_song_title
+
+    if provider.search_query:  # búsqueda a la medida: no se adivina
+        return []
+    title = create_song_title(song.name, song.artists).lower()
+    isrc = [(song.isrc, {})] if song.isrc and provider.SUPPORTS_ISRC else []
+    return isrc + [(title, options) for options in provider.GET_RESULTS_OPTS]
+
+
+def together(find, raw, plan=queries):
+    """Envuelve AudioProvider.search(canción): lanza sus búsquedas a la vez. raw es YTMusic.search sin collected."""
+
+    def wrap(self, song, *args, **kwargs):
+        mine = []
+        try:
+            for term, options in plan(self, song):
+                key = asked(term, options)
+                if key not in AHEAD:
+                    box = AHEAD[key] = {"done": threading.Event()}
+                    mine.append(key)
+
+                    def run(box=box, term=term, options=options):
+                        try:
+                            box["out"] = raw(self.client, term, **options)
+                        except Exception as error:  # pylint: disable=broad-except
+                            box["error"] = error  # le sale a spotDL cuando la recoja, como si la hubiera hecho él
+                        box["done"].set()
+
+                    threading.Thread(target=run, daemon=True).start()
+        except Exception:  # pylint: disable=broad-except
+            pass  # si no se pudo adelantar, spotDL busca como siempre
+        try:
+            return find(self, song, *args, **kwargs)
+        finally:
+            for key in mine:
+                AHEAD.pop(key, None)  # las que spotDL no necesitó
+
+    return wrap
+
+
+def collected(search):
+    """Envuelve YTMusic.search: si esa búsqueda ya va en camino, espera su resultado en vez de repetirla."""
+
+    def wrap(self, term, **options):
+        box = AHEAD.pop(asked(term, options), None)
+        if not box:
+            return search(self, term, **options)
+        box["done"].wait()
+        if "error" in box:
+            raise box["error"]
+        return box["out"]
 
     return wrap
 
@@ -111,13 +316,69 @@ def only_official(fn, error):
     return wrap
 
 
-def only_music(fn, error, is_music):
+def lean(handler):
+    """Un yt-dlp como el de spotDL pero que consulta el video con un solo cliente de YouTube, el que entrega el
+    audio en HLS (itag 234), y solo acepta ese formato."""
+    from yt_dlp import YoutubeDL
+
+    args = {**(handler.params.get("extractor_args") or {}), "youtube": {"player_client": ["visionos"]}}
+    return YoutubeDL({**handler.params, "format": "234", "extractor_args": args})
+
+
+def quick(fn, make=lean):
+    """Envuelve AudioProvider.get_download_metadata. Por defecto yt-dlp consulta el video con varios clientes y
+    resuelve un reto de JavaScript para formatos que aquí no se usan (medido en el servidor: 5,3 s; con un solo
+    cliente, la mitad, y el mismo archivo byte a byte). Si así no sale (sin ese formato, video restringido,
+    YouTube cambió algo), sigue el camino de siempre: nunca se baja un audio peor por ir rápido."""
+
+    def wrap(self, url, download=False):
+        try:
+            if not hasattr(self, "lean_handler"):
+                self.lean_handler = make(self.audio_handler)
+            data = self.lean_handler.extract_info(url, download=False)
+            if data and download:  # baja el yt-dlp de spotDL, que es el que avisa el progreso
+                data = self.audio_handler.process_ie_result(data, download=True)
+            if data:
+                return data
+        except Exception:  # pylint: disable=broad-except
+            pass
+        return fn(self, url, download)
+
+    return wrap
+
+
+def remuxed(fn, temp):
+    """Envuelve AudioProvider.get_download_metadata. El audio se pide en HLS (server.py, YTDLP_ARGS) y yt-dlp lo
+    deja ya como M4A, pero los datos que devuelve siguen diciendo «mp4»: spotDL buscaría ese archivo para
+    convertirlo y no lo hallaría. Si el M4A está, se le dice la extensión real y spotDL solo lo mueve."""
+
+    def wrap(self, url, download=False):
+        data = fn(self, url, download)
+        if download and data and data.get("ext") != "m4a" and os.path.exists(os.path.join(temp(), f"{data.get('id')}.m4a")):
+            data = {**data, "ext": "m4a"}
+        return data
+
+    return wrap
+
+
+def preloaded(path):
+    """url → datos del video que el servicio ya pidió para planear (server.py los deja en PALOBOX_INFO): con ellos
+    la descarga no vuelve a consultar el video, que era repetir unos 3 s de trabajo por canción."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            info = json.load(f)
+        return {f"https://www.youtube.com/watch?v={info['id']}": info}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def only_music(fn, error, is_music, known=None):
     """Envuelve AudioProvider.get_download_metadata para un enlace de YouTube que pegó la persona: primero los
     datos del video (traen la categoría) y solo si es música se baja el audio, con esos mismos datos. Clasificar
     no cuesta ninguna consulta de más: son los datos que la descarga pedía de todas formas."""
 
     def wrap(self, url, download=False):
-        data = fn(self, url, False)
+        data = (known or {}).pop(url, None) or fn(self, url, False)  # pop: si con ellos no baja, se piden de nuevo
         if not is_music(data):
             raise error(f"Not music: {data.get('categories')} - {url}")
         if not download:
@@ -215,23 +476,60 @@ if __name__ == "__main__":
 
     from spotapi.client import BaseClient
 
+    if sys.argv[1:] == ["--wait"]:
+        # En espera (server.py, Runner.warm): todo lo pesado ya quedó cargado (importar spotDL y lo suyo son unos
+        # 3 s, y cada trabajo arranca dos procesos). La orden llega por la entrada: los argumentos y lo que cambie
+        # del entorno. Si la entrada se cierra sin orden, el servicio ya no lo necesita.
+        import yt_dlp  # noqa: F401  pylint: disable=unused-import
+        import spotdl.console.entry_point  # noqa: F401  pylint: disable=unused-import
+        import spotdl.download.downloader  # noqa: F401  pylint: disable=unused-import
+        import spotdl.providers.audio  # noqa: F401  pylint: disable=unused-import
+
+        order = sys.stdin.readline()
+        if not order.strip():
+            sys.exit(0)
+        order = json.loads(order)
+        sys.argv[1:] = order["args"]
+        os.environ.update(order.get("env") or {})
+
     Spotify.album = cached(Spotify.album)
     Spotify.artist = cached(Spotify.artist)
     # Cada consulta a Spotify crea un cliente nuevo, y ese cliente baja el reproductor web entero (unos 77
     # archivos de JavaScript) solo para leer de ahí el identificador de la consulta, que es el mismo para todas
     # las del proceso. Recordarlo por nombre de consulta deja cada una en lo suyo (medido: de 79 peticiones a 4).
     # Si Spotify publica otro reproductor a mitad de un trabajo largo, lo que falle se reintenta en un proceso nuevo.
-    BaseClient.part_hash = cached(BaseClient.part_hash)
+    BaseClient.part_hash = cached(stored(BaseClient.part_hash))
     # Lo mismo con la sesión: sin esto cada consulta abría la página de Spotify y pedía dos tokens antes de preguntar.
     token = ("access_token", "client_id", "access_token_expires_at_ms")
     BaseClient._get_auth_vars = shared(BaseClient._get_auth_vars, token)
     BaseClient.get_session = shared(BaseClient.get_session, ("js_pack", "server_cfg", "client_version", "device_id", *token))
     BaseClient.get_client_token = shared(BaseClient.get_client_token, ("client_token",))
+    restore(BaseClient)
+    Spotify.track = ahead(cached(Spotify.track))  # spotDL pide la pista dos veces al planear
+    # spotDL hace una búsqueda de prueba en YouTube Music en cada arranque (1,5 s). Si YouTube Music no responde,
+    # cada canción falla igual con su propio error, y ese sí se reintenta.
+    import spotdl.console.entry_point as entry
+
+    entry.check_ytmusic_connection = lambda: True
+    from spotdl.providers.audio import YouTubeMusic
+    from ytmusicapi import YTMusic
+
+    AudioProvider.get_download_metadata = quick(AudioProvider.get_download_metadata)  # por dentro de los demás
+    YTMusic.search = note_views(YTMusic.search)
+    direct = YTMusic.search
+    YTMusic.search = collected(direct)
+    YouTubeMusic.get_results = with_views(YouTubeMusic.get_results)
     if keep_official():
         AudioProvider.get_download_metadata = only_official(AudioProvider.get_download_metadata, AudioProviderError)
         AudioProvider.search = second_chance(AudioProvider.search, youtube_official)
     elif os.environ.get("PALOBOX_EXPLICIT") == "1":
         from youtube import music
 
-        AudioProvider.get_download_metadata = only_music(AudioProvider.get_download_metadata, AudioProviderError, music)
+        AudioProvider.get_download_metadata = only_music(
+            AudioProvider.get_download_metadata, AudioProviderError, music, preloaded(os.environ.get("PALOBOX_INFO", "")))
+    AudioProvider.search = together(AudioProvider.search, direct)  # por fuera de second_chance: una vez por canción
+    from spotdl.utils.config import get_temp_path
+
+    # Por fuera de los demás: only_official y only_music bajan con datos que ya tenían, sin pasar por el original.
+    AudioProvider.get_download_metadata = remuxed(AudioProvider.get_download_metadata, get_temp_path)
     sys.exit(console_entry_point())

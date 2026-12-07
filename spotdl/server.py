@@ -45,6 +45,11 @@ USER = re.compile(r"^[a-z0-9_-]{1,32}$")  # mismo formato que los usuarios de la
 # «Reintentar»); finished = ya no hay nada que hacer y solo queda el aviso para su dueño,
 # que no se pinta como fila y se borra cuando la app lo muestra (DELETE).
 ACTIVE = ("queued", "downloading")
+# El audio se pide primero en HLS (itag 234: el mismo AAC-LC de 128 kbps a 44,1 kHz que el 140). Por HTTPS YouTube
+# obliga a esperar unos 6 s por canción antes de entregar el archivo («Sleeping … as required by the site»); por
+# HLS no hay espera (medido: 0,9 s en vez de 6,2 s por canción). yt-dlp lo deja como M4A sin recodificar.
+# Si un video no trae ese formato, sigue el de siempre.
+YTDLP_ARGS = f"-f {youtube.AUDIO} --remux-video m4a"
 
 
 def clean_url(raw):
@@ -66,6 +71,7 @@ class Settings:
     max_attempts: int = 3  # el original, un reintento automático y uno pedido por el usuario
     job_timeout: float = 12 * 3600
     spotdl_bin: str = "spotdl"
+    warm: bool = False  # mantener un spotDL ya cargado y en espera (spotdl_fast.py --wait): cada arranque cuesta ~3 s
     youtube_bin: str = "yt-dlp"  # resuelve los enlaces de YouTube (viene con spotDL)
     cookie_file: str = ""
     client_id: str = ""
@@ -98,6 +104,7 @@ class Settings:
             max_tracks=max(1, entero("MAX_TRACKS", 20)),
             job_timeout=timeout,
             spotdl_bin=os.environ.get("SPOTDL_BIN", "spotdl"),
+            warm=os.environ.get("SPOTDL_WARM", "1") != "0",
             youtube_bin=os.environ.get("YTDLP_BIN", "yt-dlp"),
             cookie_file=os.environ.get("SPOTDL_COOKIE_FILE", ""),
             client_id=os.environ.get("SPOTIFY_CLIENT_ID", ""),
@@ -209,10 +216,52 @@ class Runner:
         self.procs = {}  # id -> Popen en curso
         self.canceled = set()
         self.stopping = False
+        self.spare = None  # spotDL ya cargado, esperando su orden (warm)
         self.thread = threading.Thread(target=self.loop, name="spotdl", daemon=True)
 
     def start(self):
+        if self.s.warm:
+            self.spare = self.launch(["--wait"], stdin=subprocess.PIPE)
         self.thread.start()
+
+    def launch(self, args, explicit=False, stdin=subprocess.DEVNULL, info=""):
+        """Arranca spotDL; None si no se pudo (incluye spotDL sin instalar)."""
+        try:
+            return subprocess.Popen(
+                [self.s.spotdl_bin, *args],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=stdin,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=self.child_env(explicit, info),
+                start_new_session=True,  # grupo propio: cancelar mata también a los hijos
+            )
+        except OSError as exc:
+            log.error("no se pudo iniciar spotDL: %s", exc)
+            return None
+
+    def warm(self, args, explicit, info=""):
+        """El spotDL en espera recibe su orden y arranca ya cargado; enseguida se deja listo el siguiente
+        (un trabajo usa dos seguidos: plan y descarga). None si no hay o murió: se arranca uno normal."""
+        with self.lock:
+            proc, self.spare = self.spare, None
+        if self.s.warm and not self.stopping:
+            nxt = self.launch(["--wait"], stdin=subprocess.PIPE)
+            with self.lock:
+                self.spare = nxt
+        if not proc or proc.poll() is not None:
+            return None
+        try:
+            env = {"PALOBOX_EXPLICIT": "1", "PALOBOX_INFO": info} if explicit else {}
+            proc.stdin.write(json.dumps({"args": args, "env": env}) + "\n")
+            proc.stdin.close()
+        except OSError:
+            kill_group(proc)
+            return None
+        return proc
 
     def wake(self):
         with self.cv:
@@ -231,7 +280,8 @@ class Runner:
             self.stopping = True
             self.cv.notify_all()
         with self.lock:
-            procs = list(self.procs.values())
+            procs = [*self.procs.values(), *([self.spare] if self.spare else [])]
+            self.spare = None
         for proc in procs:
             kill_group(proc)
 
@@ -317,6 +367,7 @@ class Runner:
                 if rc is None:
                     return
                 if rc:
+                    self.forget_spotify()
                     return self.settle(jid, failed, True)
                 try:
                     with open(planfile, encoding="utf-8") as f:
@@ -327,6 +378,8 @@ class Runner:
                     # Una lista vacía sí anuncia «Found 0 songs» y no tiene nada que bajar.
                     expected = max(feed.total, 1) if "/track/" in url else feed.total
                     missing = [{"url": "", "name": "", "retry": True}] * max(0, expected - len(plan))
+                    if missing:
+                        self.forget_spotify()
                     titles = [s.get("name") for s in plan]
                     plan.sort(key=lambda s: s.get("list_position") or 0)  # spotDL lo arma en orden de llegada
                     if "/playlist/" in url:
@@ -351,6 +404,7 @@ class Runner:
                 # El AAC de la fuente tal cual, sin recodificar (AAC-LC a 44,1 kHz): es el formato del flujo continuo
                 # de la app (StreamHz), así cada canción sale por él sin convertir y sin perder calidad.
                 "--format", "m4a",
+                "--yt-dlp-args", YTDLP_ARGS,
                 "--bitrate", "disable",
                 # Sin proveedores de letras: la app no las muestra y buscarlas costaba unos 7 s por canción en tres
                 # sitios que casi siempre responden con un rechazo.
@@ -380,10 +434,13 @@ class Runner:
         Devuelve (fallidas, falló la ejecución, ya en la biblioteca, nombres para drop_partial), o
         None si el trabajo ya no hay que cerrarlo (se canceló o el servicio se apagó)."""
         cookie = ["--cookie-file", self.s.cookie_file] if self.s.cookie_file else []
-        got = self.capture(jid, youtube.fetch_argv(self.s.youtube_bin, url, self.s.cookie_file), started)
-        if got is None:
-            return None
-        code, out, error = got
+        for lean in (True, False) if "/playlist" not in url else (False,):
+            got = self.capture(jid, youtube.fetch_argv(self.s.youtube_bin, url, self.s.cookie_file, lean), started)
+            if got is None:
+                return None
+            code, out, error = got
+            if not code:
+                break
         if code:
             log.error("trabajo %s: yt-dlp no resolvió %s: %s", jid, url, tail(error))
             return [{"url": "", "name": "", "retry": youtube.retryable(error)}], False, 0, []
@@ -417,10 +474,27 @@ class Runner:
         with open(todofile, "w", encoding="utf-8") as f:
             json.dump(todo, f, ensure_ascii=False)
         log.info("trabajo %s: %d por bajar, %d ya en la biblioteca", jid, len(todo), len(skipped))
-        rc = self.spotdl(jid, [
+        infofile = todofile + ".info"
+        if "/playlist" not in url:  # un video suelto: lo que yt-dlp ya trajo sirve para bajarlo
+            with open(infofile, "w", encoding="utf-8") as f:
+                f.write(out)
+        try:
+            rc = self.youtube_download(jid, todofile, errfile, savefile, cookie, feed, started, infofile)
+        finally:
+            remove([infofile])
+        if rc is None:
+            return None
+        join_artists(self.s.music_dir, since)
+        if rc:
+            return [], True, len(skipped), names
+        return missing + failures_from(errfile, song_names(savefile)), False, len(skipped), names
+
+    def youtube_download(self, jid, todofile, errfile, savefile, cookie, feed, started, infofile):
+        return self.spotdl(jid, [
             "download", todofile,
             "--output", os.path.join(self.s.music_dir, "{artist}/{album}/{title}.{output-ext}"),
             "--format", "m4a",
+            "--yt-dlp-args", YTDLP_ARGS,
             "--bitrate", "disable",
             "--lyrics",
             "--threads", str(self.s.threads),
@@ -430,13 +504,7 @@ class Runner:
             "--save-errors", errfile,
             "--save-file", savefile,
             *cookie,
-        ], feed, started, explicit=True)
-        if rc is None:
-            return None
-        join_artists(self.s.music_dir, since)
-        if rc:
-            return [], True, len(skipped), names
-        return missing + failures_from(errfile, song_names(savefile)), False, len(skipped), names
+        ], feed, started, explicit=True, info=infofile)
 
     def capture(self, jid, argv, started):
         """Corre yt-dlp y devuelve (código, salida, error); None si se canceló o el servicio se apagó."""
@@ -473,7 +541,7 @@ class Runner:
             return None
         return proc.returncode, out, error
 
-    def spotdl(self, jid, args, feed, started, explicit=False):
+    def spotdl(self, jid, args, feed, started, explicit=False, info=""):
         """Corre spotDL e informa el avance. Devuelve su código (o 1 si no arrancó o se pasó del
         tiempo), o None si ya no hay que cerrar el trabajo: se apaga el servicio o se canceló.
 
@@ -481,21 +549,8 @@ class Runner:
         aunque su canal no sea oficial (spotdl_fast.py no aplica el filtro)."""
         if self.stopping:  # el servicio se apagó entre reclamar el trabajo y arrancarlo
             return None
-        try:
-            proc = subprocess.Popen(
-                [self.s.spotdl_bin, *args],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                env=self.child_env(explicit),
-                start_new_session=True,  # grupo propio: cancelar mata también a los hijos
-            )
-        except OSError as exc:  # incluye spotDL sin instalar
-            log.error("trabajo %s: no se pudo iniciar spotDL: %s", jid, exc)
+        proc = self.warm(args, explicit, info) or self.launch(args, explicit, info=info)
+        if not proc:
             return 1
 
         with self.lock:
@@ -572,9 +627,14 @@ class Runner:
             status = "queued (reintento automático)"
         log.info("trabajo %s: %s, %d fallidas", jid, status, len(failed))
 
-    def child_env(self, explicit=False):
+    def forget_spotify(self):
+        """Un plan falló o llegó incompleto: se borra lo que spotdl_fast.py guarda de Spotify (KEPT), por si la
+        causa es una sesión o un identificador que ya no sirve. El reintento lo averigua todo de nuevo."""
+        remove([os.path.join(self.s.state_dir, "cache", "palobox-spotify.json")])
+
+    def child_env(self, explicit=False, info=""):
         env = os.environ.copy()
-        for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "TOKEN_FILE", "PALOBOX_EXPLICIT"):
+        for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "TOKEN_FILE", "PALOBOX_EXPLICIT", "PALOBOX_INFO"):
             env.pop(k, None)  # spotDL, ffmpeg e yt-dlp no necesitan secretos
         env.update(
             HOME=self.s.home,
@@ -588,6 +648,7 @@ class Runner:
         )
         if explicit:  # el video lo eligió quien pidió la descarga: spotdl_fast.py no le exige canal oficial
             env["PALOBOX_EXPLICIT"] = "1"
+            env["PALOBOX_INFO"] = info  # los datos del video ya pedidos: la descarga no lo consulta otra vez
         return env
 
 

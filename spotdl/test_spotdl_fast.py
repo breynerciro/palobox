@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Pruebas de spotdl_fast: caché y fuentes oficiales."""
 
+import dataclasses
+import json
+import os
+import tempfile
 import threading
 import time
 import unittest
@@ -81,6 +85,168 @@ class CacheTest(unittest.TestCase):
         self.assertEqual(pedidos, [("https://www.youtube.com/watch?v=charla", False)])  # sin bajar el audio
         self.assertTrue(meta(Yo(), "https://www.youtube.com/watch?v=cancion", download=True)["bajado"])
         self.assertEqual(pedidos[1:], [("https://www.youtube.com/watch?v=cancion", False)])  # una sola consulta
+
+    def test_datos_ya_pedidos_no_se_consultan_otra_vez(self):
+        import youtube
+
+        class Yo:
+            class audio_handler:
+                falla = False
+
+                @classmethod
+                def process_ie_result(cls, data, download):
+                    if cls.falla:
+                        raise OSError("403")
+                    return {**data, "bajado": download}
+
+        pedidos = []
+
+        def consultar(_self, url, download=False):
+            pedidos.append(download)
+            return {"categories": ["Music"], "id": "abc", "fresco": True}
+
+        url = "https://www.youtube.com/watch?v=abc"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "i.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"id": "abc", "categories": ["Music"]}, f)
+            self.assertEqual(spotdl_fast.preloaded(os.path.join(tmp, "no-hay")), {})
+            self.assertEqual(spotdl_fast.preloaded(""), {})
+            meta = spotdl_fast.only_music(consultar, ValueError, youtube.music, spotdl_fast.preloaded(path))
+            self.assertTrue(meta(Yo(), url, download=True)["bajado"])
+            self.assertEqual(pedidos, [])  # ni una consulta
+            self.assertTrue(meta(Yo(), url, download=True)["fresco"])  # solo sirven una vez: luego, lo de siempre
+            # Si con ellos no baja (enlace vencido), el camino de siempre.
+            Yo.audio_handler.falla, pedidos[:] = True, []
+            meta = spotdl_fast.only_music(consultar, ValueError, youtube.music, spotdl_fast.preloaded(path))
+            self.assertTrue(meta(Yo(), url, download=True)["fresco"])
+            self.assertEqual(pedidos, [True])
+
+    def test_consulta_rapida_con_respaldo(self):
+        class Rapido:
+            def __init__(self, out):
+                self.out = out
+
+            def extract_info(self, url, download):
+                if isinstance(self.out, Exception):
+                    raise self.out
+                return self.out
+
+        class Yo:
+            class audio_handler:
+                @staticmethod
+                def process_ie_result(data, download):
+                    return {**data, "bajado": download}
+
+        lento = lambda _s, url, download=False: {"de": "siempre", "download": download}
+        for out, de in (({"de": "rápido"}, "rápido"), (None, "siempre"), (OSError("sin formato 234"), "siempre")):
+            creados = []
+            yo = Yo()
+            meta = spotdl_fast.quick(lento, lambda handler: creados.append(handler) or Rapido(out))
+            self.assertEqual(meta(yo, "u", True)["de"], de)
+            self.assertEqual(meta(yo, "u").get("bajado"), None)
+            self.assertEqual(creados, [Yo.audio_handler])  # se arma una sola vez por proveedor
+        self.assertTrue(spotdl_fast.quick(lento, lambda _h: Rapido({"de": "rápido"}))(Yo(), "u", True)["bajado"])
+
+    def test_hls_queda_como_m4a(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = spotdl_fast.remuxed(lambda _s, _u, download=False: {"id": "abc", "ext": "mp4"}, lambda: tmp)
+            self.assertEqual(meta(None, "u", True)["ext"], "mp4")  # no hay M4A: no se toca
+            open(os.path.join(tmp, "abc.m4a"), "w").close()
+            self.assertEqual(meta(None, "u", True)["ext"], "m4a")
+            self.assertEqual(meta(None, "u", False)["ext"], "mp4")  # sin descarga no hay archivo que nombrar
+
+    def test_sesion_de_spotify_guardada(self):
+        class Cliente:
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "s.json")
+            self.assertFalse(spotdl_fast.restore(Cliente, path))  # nada guardado
+            spotdl_fast.remember(Cliente, path)  # incompleta: no se guarda
+            self.assertEqual(spotdl_fast.kept(path), {})
+            for name in spotdl_fast.SESSION:
+                setattr(Cliente, name, "x")
+            Cliente.access_token_expires_at_ms = 1_000_000 * 1000
+            spotdl_fast.remember(Cliente, path)
+
+            class Otro:
+                pass
+
+            self.assertFalse(spotdl_fast.restore(Otro, path, now=1_000_000 - 60))  # le queda un minuto: no
+            self.assertTrue(spotdl_fast.restore(Otro, path, now=1_000_000 - 600))
+            self.assertEqual(Otro.access_token, "x")
+            # Los identificadores de consulta: uno por nombre, y vencen.
+            pedidos = []
+            hash_ = spotdl_fast.stored(lambda _s, name: pedidos.append(name) or "h-" + name, path=path)
+            self.assertEqual([hash_(None, "getTrack"), hash_(None, "getTrack"), hash_(None, "getAlbum")], ["h-getTrack", "h-getTrack", "h-getAlbum"])
+            self.assertEqual(pedidos, ["getTrack", "getAlbum"])
+            self.assertEqual(spotdl_fast.stored(lambda _s, name: "nuevo", ttl=0, path=path)(None, "getTrack"), "nuevo")
+            self.assertTrue(spotdl_fast.restore(Otro, path, now=1_000_000 - 600))  # guardar hashes no pisa la sesión
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{dañado")
+            self.assertEqual(spotdl_fast.kept(path), {})
+
+    def test_artista_y_album_se_adelantan(self):
+        pedidos, listo = [], threading.Barrier(3)
+
+        class Spotify:
+            def artist(self, key):
+                pedidos.append(("artista", key))
+                listo.wait(2)
+
+            def album(self, key):
+                pedidos.append(("album", key))
+                listo.wait(2)
+
+        track = spotdl_fast.ahead(lambda _s, key: {"artists": [{"id": "a1"}], "album": {"id": "b1"}} if key == "ok" else {})
+        self.assertEqual(track(Spotify(), "raro"), {})  # sin artista ni álbum: nada que adelantar
+        track(Spotify(), "ok")
+        listo.wait(2)  # las dos consultas corren a la vez
+        self.assertEqual(sorted(pedidos), [("album", "b1"), ("artista", "a1")])
+
+    def test_reproducciones_de_la_busqueda(self):
+        casos = {"3,7 Mrd.": 3_700_000_000, "165 Mio.": 165_000_000, "12.321 Wiedergaben": 12321, "298 Tsd.": 298_000,
+                 "3.7B": 3_700_000_000, "298K": 298_000, "1.2M views": 1_200_000, "": 0, None: 0, "muchas": 0}
+        for texto, n in casos.items():
+            self.assertEqual(spotdl_fast.plays(texto), n, texto)
+
+        @dataclasses.dataclass(frozen=True)
+        class Resultado:
+            result_id: str
+            views: int = 0
+
+        buscar = spotdl_fast.note_views(lambda _s: [{"videoId": "v1", "views": "165 Mio."}, {"videoId": "v2"}, {"browseId": "x"}])
+        buscar(None)
+        resultados = spotdl_fast.with_views(lambda _s: [Resultado("v1"), Resultado("v2"), Resultado("v1", 7)])(None)
+        self.assertEqual([r.views for r in resultados], [165_000_000, 0, 7])  # lo que ya traía no se pisa
+
+    def test_busquedas_a_la_vez(self):
+        juntas, pedidas = threading.Barrier(3), []
+
+        def buscar(_cliente, term, **options):
+            pedidas.append((term, options))
+            if term == "falla":
+                raise OSError("sin red")
+            juntas.wait(2)  # solo pasa si las tres corren a la vez
+            return [term, options]
+
+        recoger = spotdl_fast.collected(buscar)
+
+        class Proveedor:
+            client = None
+
+        def spotdl(self, _song):  # las pide una tras otra, y no necesita la última
+            return [recoger(self.client, "isrc"), recoger(self.client, "a - b", filter="songs")]
+
+        plan = lambda _p, _s: [("isrc", {}), ("a - b", {"filter": "songs"}), ("a - b", {"filter": "videos"})]
+        self.assertEqual(spotdl_fast.together(spotdl, buscar, plan)(Proveedor(), None), [["isrc", {}], ["a - b", {"filter": "songs"}]])
+        self.assertEqual(len(pedidas), 3)  # ninguna se repitió
+        self.assertEqual(spotdl_fast.AHEAD, {})  # la que sobró no se queda guardada
+        # Un error de la búsqueda adelantada le llega a quien la recoge; y si no se pudo planear, se busca como siempre.
+        with self.assertRaises(OSError):
+            spotdl_fast.together(lambda s, _c: recoger(s.client, "falla"), buscar, lambda _p, _s: [("falla", {})])(Proveedor(), None)
+        self.assertEqual(spotdl_fast.together(lambda s, _c: "url", buscar, lambda _p, _s: 1 / 0)(Proveedor(), None), "url")
 
     def test_solo_fuentes_oficiales(self):
         self.assertTrue(spotdl_fast.official({"channel": "Carin Leon", "channel_is_verified": True}))

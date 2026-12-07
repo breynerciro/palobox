@@ -201,6 +201,7 @@ La base agrega sola al arrancar las columnas que le falten (`attempts`, `failed`
 | `YTDLP_BIN` | `yt-dlp` | binario que resuelve los enlaces de YouTube (viene con spotDL) |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | — | credenciales propias de Spotify; se pasan a spotDL por su `config.json` (0600), nunca por la línea de comandos. spotDL 4.6 no las usa salvo con su API oficial, que aquí no se activa (ver «Velocidad») |
 | `SPOTDL_COOKIE_FILE` | — | `cookies.txt` de YouTube si aparecen bloqueos |
+| `SPOTDL_WARM` | `1` | mantiene un spotDL ya cargado en espera (~100 MB); `0` lo apaga (ver «Velocidad») |
 
 ## Primero la fuente oficial
 
@@ -227,20 +228,38 @@ Probado contra 30 canciones al azar de la biblioteca: 24 venían de canales veri
 
 ## Velocidad
 
-Medido en el servidor (spotDL 4.6), una canción cuesta unos 30 s de trabajo:
+Medido en el servidor (i5-5200U por Wi-Fi), una canción suelta: de Spotify, entre 12 y 17 s (antes unos 30 s);
+de un enlace de YouTube, unos 9 s. El audio es el mismo AAC de 128 kbps de siempre, sin recodificar.
 
-| Paso | Tiempo | Qué es |
+| Paso (canción de Spotify) | Tiempo | Qué es |
 | --- | --- | --- |
-| Plan (metadatos de Spotify) | ~12 s | tres consultas de ~4 s (pista, álbum, artista) por el camino sin credenciales |
-| Búsqueda en YouTube Music | ~2 s | |
-| Datos del audio (yt-dlp) | ~8 s | incluye resolver el reto de YouTube con deno |
-| Descarga y conversión a MP3 | ~9 s | |
+| Plan (metadatos de Spotify) | ~2 s | hasta 8 s si no hay sesión guardada (la primera de cada hora, más o menos) |
+| Búsqueda en YouTube Music | 3–4 s | |
+| Datos del audio (yt-dlp) | ~2,5 s | |
+| Descarga | 3–4 s | unos 50 fragmentos HLS, uno tras otro |
 
-Lo que ya se hace para acortarlo sin pedirle más a YouTube:
+Lo que se hace para acortarlo, todo en `spotdl_fast.py` salvo donde se indica:
 
-- `spotdl_fast.py` recuerda el álbum y el artista durante el trabajo: un álbum de 10 canciones se planea
-  en 41 s en vez de 66 s, con los mismos datos y menos peticiones a Spotify.
+- **spotDL en espera** (`server.py`, `SPOTDL_WARM`): importar spotDL y lo suyo cuesta ~3 s y cada trabajo arranca
+  dos procesos (plan y descarga). El servicio mantiene uno ya cargado esperando su orden, y al usarlo deja listo
+  el siguiente. Cuesta unos 100 MB de memoria en reposo; con `SPOTDL_WARM=0` se apaga.
+- **Sesión de Spotify guardada** entre procesos (`cache/palobox-spotify.json` en el estado del servicio): tokens
+  e identificadores de consulta, que costaban ~4 s por trabajo. Si un plan falla o llega incompleto, `server.py`
+  borra el archivo y el reintento lo averigua todo de nuevo.
+- **Consultas a la vez**: el álbum y el artista de la pista se piden juntos, y las hasta tres búsquedas de
+  YouTube Music (ISRC, canciones, videos) salen al tiempo; spotDL las recoge en su orden y decide igual.
+- **Reproducciones desde la búsqueda**: para desempatar candidatos spotDL pedía los datos completos de cada
+  video (2,5–3,6 s cada uno); la búsqueda ya los trae.
+- **Audio en HLS** (itag 234, `YTDLP_ARGS` en `server.py`): por HTTPS YouTube obliga a esperar ~6 s por canción.
+- **Consulta corta del video**: con un solo cliente de YouTube (el que entrega el HLS), sin resolver el reto de
+  JavaScript de los formatos que no se usan. Si no trae el itag 234 o falla, sigue la consulta completa de siempre.
+- **Enlaces de YouTube**: los datos que `server.py` pide para planear (`yt-dlp -J`) se le pasan a spotDL
+  (`PALOBOX_INFO`) y la descarga no consulta el video otra vez.
+- spotDL recuerda el álbum y el artista durante el trabajo, y no hace su búsqueda de prueba en cada arranque.
 - No se buscan letras (`--lyrics` sin proveedores): eran ~7 s por canción en sitios que casi siempre rechazan.
+
+Probado y descartado: bajar los fragmentos HLS en paralelo (`-N`). Falla de forma intermitente en audios largos
+(yt-dlp 2026.11.23, «No such file … .part-FragNN»).
 
 Lo que queda a decisión de quien instala:
 

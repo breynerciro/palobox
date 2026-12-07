@@ -80,13 +80,21 @@ class ServiceTest(unittest.TestCase):
     CABECERA = """#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 args = sys.argv[1:]
+if args == ["--wait"]:  # en espera, como spotdl_fast.py: la orden llega por la entrada
+    order = sys.stdin.readline()
+    if not order.strip():
+        sys.exit(0)
+    order = json.loads(order)
+    args = order["args"]
+    os.environ.update(order["env"])
+info = os.environ.get("PALOBOX_INFO")
 # Un download de un .spotdl deja en el log las URLs que traía (el archivo se borra al terminar),
 # el plan completo (para ver download_url y compañía) y si el trabajo era de un enlace explícito.
 todo = [s["url"] for a in args[1:2] if a.endswith(".spotdl") for s in json.load(open(a))]
 plan = [json.load(open(a)) for a in args[1:2] if a.endswith(".spotdl")]
 if os.environ.get("FAKE_LOG"):
     with open(os.environ["FAKE_LOG"], "a") as f:
-        f.write(json.dumps({"args": args, "home": os.environ.get("HOME"), "deno": os.environ.get("DENO_DIR"), "todo": todo, "plan": plan[0] if plan else None, "explicit": os.environ.get("PALOBOX_EXPLICIT")}) + "\\n")
+        f.write(json.dumps({"args": args, "home": os.environ.get("HOME"), "deno": os.environ.get("DENO_DIR"), "todo": todo, "plan": plan[0] if plan else None, "explicit": os.environ.get("PALOBOX_EXPLICIT"), "info": json.load(open(info))["id"] if info else None}) + "\\n")
 if args and args[0] == "--version":
     print("4.6.0")
     sys.exit(0)
@@ -101,13 +109,11 @@ for i in range(1, 4):
 """
 
     TOKEN = "token-de-prueba"
+    WARM = False
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        cover = mock.patch("youtube.best_cover", lambda vid: f"https://i.ytimg.com/vi/{vid}/sddefault.jpg")  # sin red
-        cover.start()
-        self.addCleanup(cover.stop)
         cover = mock.patch("youtube.best_cover", lambda vid: f"https://i.ytimg.com/vi/{vid}/sddefault.jpg")  # sin red
         cover.start()
         self.addCleanup(cover.stop)
@@ -121,7 +127,7 @@ for i in range(1, 4):
         self.script(self.OK)
         self.ytdlp(self.VIDEO)  # ante cualquier enlace, este video (las pruebas de YouTube lo cambian)
         self.settings = server.Settings(data_dir=self.data, spotdl_bin=self.bin, youtube_bin=self.yt,
-                                        threads=2, max_active=1, token=self.TOKEN)
+                                        threads=2, max_active=1, token=self.TOKEN, warm=self.WARM)
         self.service = server.Service(self.settings)
         self.service.start()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(self.service))
@@ -364,9 +370,9 @@ for i, u in enumerate(songs, 1):
         self.assertEqual(fin["notice"], "«Rick Astley - Never Gonna Give You Up» ya está en tu biblioteca.")
         # yt-dlp recibió el enlace canónico, sin el seguimiento, y sin pedir la lista plana.
         self.assertEqual(self.llamadas_yt(), [[
-            "--dump-single-json", "--no-warnings", "--no-progress",
+            "--dump-single-json", "--no-warnings", "--no-progress", "-f", "234", "--extractor-args", "youtube:player_client=visionos",
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        ]])
+        ]])  # la consulta corta bastó: no hubo segunda
         # spotDL recibió un .spotdl con download_url: baja ese video sin buscar en YouTube, y con el
         # aviso de que el enlace lo eligió la persona (spotdl_fast.py no le exige canal oficial).
         llamada = [c for c in self.llamadas() if c["args"][0] == "download"][0]
@@ -377,9 +383,10 @@ for i, u in enumerate(songs, 1):
         self.assertEqual((cancion["artist"], cancion["album_name"]), ("Rick Astley", "Never Gonna Give You Up"))
         self.assertEqual(cancion["album_id"], "")  # no None: spotDL no vuelve a Spotify a completarla
         self.assertEqual(cancion["cover_url"], "https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg")  # JPG, la más grande que hay
-        self.assertEqual(cancion["cover_url"], "https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg")  # JPG, la más grande que hay
         self.assertEqual((cancion["tracks_count"], cancion["track_number"]), (1, 1))
         self.assertEqual(llamada["explicit"], "1")
+        self.assertEqual(llamada["info"], "dQw4w9WgXcQ")  # con los datos que yt-dlp ya trajo: no se consulta dos veces
+        self.assertEqual([n for n in os.listdir(self.settings.state_dir) if n.endswith(".info")], [])  # y se borran
         # Ningún paso de Spotify: ni save ni config de credenciales.
         self.assertEqual([c["args"][0] for c in self.llamadas()], ["download"])
 
@@ -825,6 +832,17 @@ for i, u in enumerate(songs, 1):
         _, job = self.request("POST", "/jobs", {"url": "https://open.spotify.com/album/1ATL5GLyefJaxhQzSPVrLX"})
         fin = self.esperar(job["id"], ("error",), timeout=15, intentos=2)
         self.assertEqual(fin["error"], "No se pudo completar la descarga.")  # el detalle queda en el log
+
+
+class EsperaTest(ServiceTest):
+    """Lo mismo con un spotDL ya cargado en espera (SPOTDL_WARM): recibe la orden por la entrada."""
+
+    WARM = True
+
+
+for _name in dir(ServiceTest):  # basta con un trabajo de cada tipo; el resto no cambia con la espera
+    if _name.startswith("test_") and _name not in ("test_youtube_video", "test_salud_lista_alta_progreso_y_fin", "test_cancela_el_grupo_y_libera_la_cola"):
+        setattr(EsperaTest, _name, None)
 
 
 if __name__ == "__main__":
