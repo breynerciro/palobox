@@ -9,9 +9,9 @@ escucha desde una interfaz web que se instala en el celular como app (PWA).
   un jam para que otras personas escuchen lo mismo a la vez y manejen la cola contigo.
 - **Sin conexión** (todas las cuentas): descargas álbumes, playlists o canciones al celular y la app abre
   y reproduce sin servidor, con las mismas pantallas armadas solo con lo descargado. Administración vuelve
-  con la red. Jam, elegir dispositivo, descargar de Spotify y los cambios (me gusta, playlists) necesitan conexión.
-- **Descargas de Spotify** (opcional): pegas un enlace y un servicio aparte lo baja con
-  [spotDL](https://github.com/spotDL/spotify-downloader). Ver [`spotdl/README.md`](spotdl/README.md).
+  con la red. Jam, elegir dispositivo, descargar música (enlaces de Spotify o YouTube) y los cambios (me gusta, playlists) necesitan conexión.
+- **Descargas de música** (opcional): pegas un enlace de Spotify o de YouTube y un servicio aparte lo
+  baja (con [spotDL](https://github.com/spotDL/spotify-downloader) y yt-dlp). Ver [`spotdl/README.md`](spotdl/README.md).
 
 Backend en Go con SQLite, interfaz en JavaScript sin frameworks ni paso de compilación.
 
@@ -61,7 +61,7 @@ Para compartirla con gente que no está en tu tailnet, `compose.yml` trae Cloudf
    `(umask 022; echo 'TOKEN' > /srv/apps/palobox/secrets/cloudflared.token)`
 4. Agrega `COMPOSE_PROFILES=tunnel` al `.env` y vuelve a desplegar.
 
-### Sin descargas de Spotify
+### Sin descargas de música
 
 ```sh
 docker compose up -d --build palobox

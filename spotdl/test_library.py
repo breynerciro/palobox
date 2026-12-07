@@ -34,10 +34,10 @@ class FiltroTest(unittest.TestCase):
         return {"url": "https://open.spotify.com/track/x", "name": nombre, "artist": artista,
                 "artists": [artista], "album_name": "x", "duration": dur, "tracks_count": pistas}
 
-    def filtrar(self, disco, cancion):
+    def filtrar(self, disco, cancion, album_rules=True):
         tags = biblioteca(self.music, disco)
         with mock.patch("library.read_tags", side_effect=tags.__getitem__):
-            todo, saltadas = library.filter_plan([cancion], library.index_library(self.music))
+            todo, saltadas = library.filter_plan([cancion], library.index_library(self.music), album_rules)
         return "salta" if saltadas else "baja"
 
     def test_playlist_en_orden_con_lo_que_ya_estaba(self):
@@ -75,6 +75,29 @@ class FiltroTest(unittest.TestCase):
 
     def test_otro_artista(self):
         self.assertEqual(self.filtrar([("Otro", "La Ley del Todo", "Nada", 180, 12)], self.cancion()), "baja")
+
+    def test_sin_reglas_de_album_en_youtube(self):
+        # Un video de YouTube no trae álbum ni totales de Spotify: solo cuenta artista, título y ±3 s,
+        # sin la regla del sencillo (que ahí saltaría otra versión de la misma canción).
+        c = self.cancion(dur=244)
+        c["album_name"] = "Nada"
+        self.assertEqual(self.filtrar([("Penyair", "La Ley del Todo", "Nada", 232, 12)], c), "salta")  # con reglas de Spotify
+        self.assertEqual(self.filtrar([("Penyair", "La Ley del Todo", "Nada", 232, 12)], c, album_rules=False), "baja")
+        self.assertEqual(self.filtrar([("Penyair", "La Ley del Todo", "Nada", 245, 12)], c, album_rules=False), "salta")
+        # Una lista larga trae tracks_count=40: ese total no debe impedir reconocer el álbum de 12.
+        lista = self.cancion(dur=244, pistas=40)
+        self.assertEqual(self.filtrar([("Penyair", "La Ley del Todo", "Nada", 244, 12)], lista), "baja")
+        self.assertEqual(self.filtrar([("Penyair", "La Ley del Todo", "Nada", 244, 12)], lista, album_rules=False), "salta")
+
+    def test_youtube_sin_invitado_y_spotify_con_el(self):
+        # De Spotify quedó «Mía (feat. Drake)»; el video llega como «Mía» con Drake entre los artistas.
+        disco = [("Bad Bunny/Drake", "X 100PRE", "Mía (feat. Drake)", 210, 15)]
+        c = self.cancion(nombre="Mía", artista="Bad Bunny", dur=211)
+        c["artists"] = ["Bad Bunny", "Drake"]
+        self.assertEqual(self.filtrar(disco, c, album_rules=False), "salta")
+        self.assertEqual(self.filtrar(disco, c), "baja")  # entre enlaces de Spotify el título se compara entero
+        self.assertEqual(library.playlist_tracks([[["Bad Bunny"], "Mía"]], library.index_library(self.music), self.music),
+                         ["Bad Bunny/X 100PRE/Mía (feat. Drake).m4a"])
 
     def test_tildes_y_mayusculas(self):
         self.assertEqual(self.filtrar([("PENYAIR", "Álbum", "CANCION", 180, 12)], self.cancion(nombre="Canción")), "salta")

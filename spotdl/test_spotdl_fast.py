@@ -63,6 +63,9 @@ class CacheTest(unittest.TestCase):
         self.assertTrue(spotdl_fast.official({"channel": "Noiseferatu - Topic"}))  # audio oficial de YouTube Music
         self.assertFalse(spotdl_fast.official({"channel": "AmericaEnlaces"}))  # el karaoke «Tono bajo»
         self.assertFalse(spotdl_fast.official({"channel": None, "channel_is_verified": None}))
+        self.assertTrue(spotdl_fast.keep_official({}))  # por defecto se exige
+        self.assertFalse(spotdl_fast.keep_official({"SPOTDL_OFFICIAL": "0"}))
+        self.assertFalse(spotdl_fast.keep_official({"PALOBOX_EXPLICIT": "1"}))  # enlace de YouTube elegido
         datos = {"channel": "AmericaEnlaces"}
         meta = spotdl_fast.only_official(lambda _self, url, download=False: datos, ValueError)
         with self.assertRaises(ValueError) as e:

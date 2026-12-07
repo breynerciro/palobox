@@ -23,7 +23,7 @@ import (
 var client = &http.Client{Timeout: 20 * time.Second}
 
 type Module struct {
-	Label string // para los mensajes: "El servicio de descargas de Spotify"
+	Label string // para los mensajes: "El servicio de descargas de música"
 	URL   string // vacío = módulo desactivado
 	Token string
 }

@@ -6,6 +6,8 @@ import json
 import logging
 import re
 
+import links
+
 log = logging.getLogger("spotdl.servicio")
 
 FOUND = re.compile(r"^Found (\d+) songs? in (.+?) \([A-Za-z]+\)$")
@@ -14,7 +16,11 @@ DOWNLOADED = re.compile(r'^Downloaded "(.*)": ')
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # Una línea de --save-errors de spotDL 4.6 (Downloader.async_search_and_download):
 # "{song.url} - {Excepción}: {mensaje}". Las de reinit_song o campos faltantes no traen URL.
-TRACK_ERROR = re.compile(r"^(https://open\.spotify\.com/track/[A-Za-z0-9]+) - (\w+): (.*)$")
+# Un enlace de YouTube baja con nosotros como song.url, así que también se reconoce.
+TRACK_ERROR = re.compile(
+    r"^(https://open\.spotify\.com/track/[A-Za-z0-9]+"
+    r"|https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]+) - (\w+): (.*)$"
+)
 DATE_LINE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$")
 
 
@@ -145,7 +151,7 @@ def finished(title, url, failed, run_failed):
     gone = not any(f["retry"] for f in failed)
     verb = ("no está disponible" if n == 1 else "no están disponibles") if gone else (
         "no se pudo descargar" if n == 1 else "no se pudieron descargar")
-    if "/track/" in url:
+    if links.single(url):
         return "finished", row_text(failed), f"«{name}» {verb}."
     names = names_text(failed)
     return "finished", row_text(failed), f"{songs_text(n)} de «{name}» {verb}" + (f": {names}." if names else ".")

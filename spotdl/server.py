@@ -28,18 +28,14 @@ import threading
 import time
 import urllib.parse
 
+import links
+import youtube
 from library import drop_partial, filter_plan, index_library, join_artists, playlist_tracks
 from results import Feed, failures_from, outcome, song_names
 from store import Store
 
 log = logging.getLogger("spotdl.servicio")
 
-# Un enlace de Spotify: track, álbum, playlist o artista. Se descarta el prefijo
-# de idioma (/intl-es/) y cualquier parámetro de seguimiento (?si=...).
-SPOTIFY = re.compile(
-    r"^https://open\.spotify\.com/(?:intl-[A-Za-z-]{2,10}/)?"
-    r"(track|album|playlist|artist)/([A-Za-z0-9]{16,40})(?:[/?#].*)?$"
-)
 JOB_ID = re.compile(r"^[0-9a-f]{16}$")
 RETRY = re.compile(r"^/jobs/([0-9a-f]{16})/retry$")
 USER = re.compile(r"^[a-z0-9_-]{1,32}$")  # mismo formato que los usuarios de la app
@@ -51,18 +47,8 @@ ACTIVE = ("queued", "downloading")
 
 
 def clean_url(raw):
-    """Devuelve el enlace canónico de Spotify o None si no es válido."""
-    if not isinstance(raw, str):
-        return None
-    raw = raw.strip()
-    if not raw or len(raw) > 512:
-        return None
-    if urllib.parse.urlsplit(raw).hostname != "open.spotify.com":
-        return None
-    m = SPOTIFY.match(raw)
-    if not m:
-        return None
-    return f"https://open.spotify.com/{m.group(1)}/{m.group(2)}"
+    """Devuelve el enlace canónico de Spotify o YouTube, o None si no es válido."""
+    return links.clean_url(raw)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -79,6 +65,7 @@ class Settings:
     max_attempts: int = 3  # el original, un reintento automático y uno pedido por el usuario
     job_timeout: float = 12 * 3600
     spotdl_bin: str = "spotdl"
+    youtube_bin: str = "yt-dlp"  # resuelve los enlaces de YouTube (viene con spotDL)
     cookie_file: str = ""
     client_id: str = ""
     client_secret: str = ""
@@ -110,6 +97,7 @@ class Settings:
             max_tracks=max(1, entero("MAX_TRACKS", 20)),
             job_timeout=timeout,
             spotdl_bin=os.environ.get("SPOTDL_BIN", "spotdl"),
+            youtube_bin=os.environ.get("YTDLP_BIN", "yt-dlp"),
             cookie_file=os.environ.get("SPOTDL_COOKIE_FILE", ""),
             client_id=os.environ.get("SPOTIFY_CLIENT_ID", ""),
             client_secret=os.environ.get("SPOTIFY_CLIENT_SECRET", ""),
@@ -203,6 +191,12 @@ def remove(paths):
             pass
 
 
+def tail(text, limit=400):
+    """Lo último que dijo un proceso, para el log (nunca para el usuario)."""
+    lines = [l.strip() for l in (text or "").splitlines() if l.strip()]
+    return " | ".join(lines[-3:])[:limit]
+
+
 class Runner:
     """Un solo trabajador: el servidor tiene dos núcleos y spotDL ya usa dos hilos."""
 
@@ -277,8 +271,10 @@ class Runner:
         jid, url = job["id"], job["url"]
         failed = self.store.failed(jid)
         retry = [f for f in failed if f["retry"]]
+        yt = links.youtube(url)
         # Un reintento pide solo las canciones transitorias; si no se sabe cuáles, el enlace entero.
-        urls = [f["url"] for f in retry] if retry and all(f["url"] for f in retry) else []
+        # De YouTube se repite siempre el enlace: se vuelve a planear y --overwrite skip salta lo bajado.
+        urls = [f["url"] for f in retry] if retry and all(f["url"] for f in retry) and not yt else []
         keep = [f for f in failed if not f["retry"]] if urls else []
         errfile = os.path.join(self.s.state_dir, f"errors-{jid}.txt")
         savefile = os.path.join(self.s.state_dir, f"songs-{jid}.spotdl")
@@ -301,6 +297,13 @@ class Runner:
         missing = []
         titles = [t for _, t in self.store.songs(jid)]  # para drop_partial; con el plan se sabe para todo tipo de enlace
         try:
+            if yt:
+                out = self.youtube_job(jid, url, feed, started, errfile, savefile, todofile, job["created"])
+                if out is None:  # cancelado o el servicio se apagó
+                    return
+                failed, run_failed, skipped, titles = out
+                self.settle(jid, failed, run_failed, skipped)
+                return
             query, skipped = urls or [url], 0
             if not urls:
                 # Primero el plan: la misma canción puede venir como sencillo y dentro de un álbum
@@ -370,9 +373,105 @@ class Runner:
             remove(temps)
             drop_partial(self.s.music_dir, job["created"], titles)
 
-    def spotdl(self, jid, args, feed, started):
+    def youtube_job(self, jid, url, feed, started, errfile, savefile, todofile, since):
+        """Un enlace de YouTube: se resuelve con yt-dlp y se baja con spotDL el video elegido.
+
+        Devuelve (fallidas, falló la ejecución, ya en la biblioteca, nombres para drop_partial), o
+        None si el trabajo ya no hay que cerrarlo (se canceló o el servicio se apagó)."""
+        cookie = ["--cookie-file", self.s.cookie_file] if self.s.cookie_file else []
+        got = self.capture(jid, youtube.fetch_argv(self.s.youtube_bin, url, self.s.cookie_file), started)
+        if got is None:
+            return None
+        code, out, error = got
+        if code:
+            log.error("trabajo %s: yt-dlp no resolvió %s: %s", jid, url, tail(error))
+            return [{"url": "", "name": "", "retry": youtube.retryable(error)}], False, 0, []
+        try:
+            title, songs, gone = youtube.plan(json.loads(out))
+        except (ValueError, youtube.Unavailable) as exc:
+            log.error("trabajo %s: enlace de YouTube sin audio: %s", jid, exc)
+            return [{"url": "", "name": "", "retry": False}], False, 0, []
+        log.info("trabajo %s: %s, %d canciones", jid, title, len(songs))
+        missing = [{"url": "", "name": "", "retry": False}] * gone  # privadas o borradas de la lista
+        feed.title, feed.total = title, len(songs)
+        self.store.progress(jid, feed)
+        if not songs:
+            return missing, False, 0, []
+        if "/playlist" in url:  # para reanudar tras un corte y para armar la playlist de la app
+            self.store.set_songs(jid, [[[s["artist"], *s["artists"]], s["name"]] for s in songs])
+        names = [s["name"] for s in songs]
+        try:
+            todo, skipped = filter_plan(songs, index_library(self.s.music_dir), album_rules=False)
+        except Exception:  # bajar de más es mejor que perder canciones
+            log.exception("trabajo %s: falló el filtro de duplicados; se baja el enlace entero", jid)
+            todo, skipped = songs, 0
+        if not todo:
+            return missing, False, len(skipped), names
+        with open(todofile, "w", encoding="utf-8") as f:
+            json.dump(todo, f, ensure_ascii=False)
+        log.info("trabajo %s: %d por bajar, %d ya en la biblioteca", jid, len(todo), len(skipped))
+        rc = self.spotdl(jid, [
+            "download", todofile,
+            "--output", os.path.join(self.s.music_dir, "{artist}/{album}/{title}.{output-ext}"),
+            "--format", "m4a",
+            "--bitrate", "disable",
+            "--lyrics",
+            "--threads", str(self.s.threads),
+            "--overwrite", "skip",
+            "--simple-tui",
+            "--log-format", "%(message)s",
+            "--save-errors", errfile,
+            "--save-file", savefile,
+            *cookie,
+        ], feed, started, explicit=True)
+        if rc is None:
+            return None
+        join_artists(self.s.music_dir, since)
+        if rc:
+            return [], True, len(skipped), names
+        return missing + failures_from(errfile, song_names(savefile)), False, len(skipped), names
+
+    def capture(self, jid, argv, started):
+        """Corre yt-dlp y devuelve (código, salida, error); None si se canceló o el servicio se apagó."""
+        if self.stopping:
+            return None
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=self.child_env(),
+                start_new_session=True,  # grupo propio: cancelar mata también a los hijos
+            )
+        except OSError as exc:
+            log.error("trabajo %s: no se pudo iniciar %s: %s", jid, argv[0], exc)
+            return 1, "", str(exc)
+        with self.lock:
+            self.procs[jid] = proc
+        try:
+            out, error = proc.communicate(timeout=max(1, self.s.job_timeout - (time.monotonic() - started)))
+        except subprocess.TimeoutExpired:
+            kill_group(proc)
+            out, error = "", "tiempo máximo"
+        finally:
+            with self.lock:
+                self.procs.pop(jid, None)
+                canceled = jid in self.canceled
+                self.canceled.discard(jid)
+        if self.stopping or canceled or self.store.status(jid) is None:
+            return None
+        return proc.returncode, out, error
+
+    def spotdl(self, jid, args, feed, started, explicit=False):
         """Corre spotDL e informa el avance. Devuelve su código (o 1 si no arrancó o se pasó del
-        tiempo), o None si ya no hay que cerrar el trabajo: se apaga el servicio o se canceló."""
+        tiempo), o None si ya no hay que cerrar el trabajo: se apaga el servicio o se canceló.
+
+        explicit: el enlace lo eligió quien pidió la descarga (YouTube), así que se baja ese video
+        aunque su canal no sea oficial (spotdl_fast.py no aplica el filtro)."""
         if self.stopping:  # el servicio se apagó entre reclamar el trabajo y arrancarlo
             return None
         try:
@@ -385,7 +484,7 @@ class Runner:
                 encoding="utf-8",
                 errors="replace",
                 bufsize=1,
-                env=self.child_env(),
+                env=self.child_env(explicit),
                 start_new_session=True,  # grupo propio: cancelar mata también a los hijos
             )
         except OSError as exc:  # incluye spotDL sin instalar
@@ -452,7 +551,7 @@ class Runner:
         if not job:
             return
         status, error, notice = outcome(job["title"], job["url"], failed, run_failed, job["attempts"], self.s.max_attempts, skipped)
-        title = next((f["name"] for f in failed if f["name"]), "") if "/track/" in job["url"] else ""
+        title = next((f["name"] for f in failed if f["name"]), "") if links.single(job["url"]) else ""
         tracks = []
         if status == "finished":
             try:
@@ -466,9 +565,9 @@ class Runner:
             status = "queued (reintento automático)"
         log.info("trabajo %s: %s, %d fallidas", jid, status, len(failed))
 
-    def child_env(self):
+    def child_env(self, explicit=False):
         env = os.environ.copy()
-        for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "TOKEN_FILE"):
+        for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "TOKEN_FILE", "PALOBOX_EXPLICIT"):
             env.pop(k, None)  # spotDL, ffmpeg e yt-dlp no necesitan secretos
         env.update(
             HOME=self.s.home,
@@ -480,6 +579,8 @@ class Runner:
             PYTHONUNBUFFERED="1",
             PYTHONIOENCODING="utf-8",
         )
+        if explicit:  # el video lo eligió quien pidió la descarga: spotdl_fast.py no le exige canal oficial
+            env["PALOBOX_EXPLICIT"] = "1"
         return env
 
 
@@ -524,6 +625,7 @@ class Service:
             if self._versions is None:
                 self._versions = {
                     "spotdl": self._version([self.settings.spotdl_bin, "--version"]),
+                    "yt-dlp": self._version([self.settings.youtube_bin, "--version"]),
                     "deno": self._version(["deno", "--version"]),
                 }
             return self._versions
@@ -633,7 +735,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def over_limit(self, user, url):
         store, s = self.service.store, self.service.settings
-        if "/track/" in url:  # una canción suelta es corta: tiene su propio tope y no ocupa el de álbumes y playlists
+        if links.single(url):  # una canción suelta es corta: tiene su propio tope y no ocupa el de álbumes y playlists
             if store.active_count(user, tracks=True) >= s.max_tracks:
                 return f"Ya tienes {s.max_tracks} canciones en cola; espera a que terminen."
             return ""

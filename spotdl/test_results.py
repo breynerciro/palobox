@@ -57,6 +57,14 @@ class ResultadoTest(unittest.TestCase):
         self.assertEqual(results.row_text(got[:1]), "1 canción no se pudo descargar: A — Artista")
         self.assertEqual(results.row_text([]), "No se pudo completar la descarga.")
 
+    def test_errores_de_youtube(self):
+        path = os.path.join(self.tmp.name, "errores-yt.txt")
+        yt = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"{yt} - DownloaderError: yt-dlp failed to get metadata for: A - B\n")
+        self.assertEqual(results.failures_from(path, {yt: "A — B"}),
+                         [{"url": yt, "name": "A — B", "retry": True}])
+
     def test_reglas_de_resultado(self):
         url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
         trans = {"url": "u", "name": "A — B", "retry": True}
@@ -71,6 +79,12 @@ class ResultadoTest(unittest.TestCase):
         self.assertEqual(results.outcome("", "https://open.spotify.com/track/x", [perm], False, 1, 3)[::2],
                          ("finished", "«C — D» no está disponible."))
         self.assertIn("No se pudo descargar «Tomá»", results.outcome("Tomá", url, [], True, 3, 3)[2])
+        # YouTube: un video se cuenta como canción suelta, como la pista de Spotify.
+        self.assertEqual(results.outcome("", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", [perm], False, 1, 3)[::2],
+                         ("finished", "«C — D» no está disponible."))
+        # …y una lista de YouTube, como playlist.
+        self.assertIn("2 canciones de «Tomá»",
+                      results.outcome("Tomá", "https://www.youtube.com/playlist?list=PL1234567890abcdef", [trans, perm], False, 3, 3)[2])
 
 
 if __name__ == "__main__":

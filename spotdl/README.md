@@ -1,9 +1,10 @@
-# Descargas de Spotify
+# Descargas de música
 
-Servicio propio (no la imagen oficial de spotDL) que recibe enlaces de Spotify, los
-resuelve con [spotDL](https://spotdl.github.io/spotify-downloader/) y deja los MP3 en
-`/data/media/musica/{artista}/{álbum}/{título}.mp3`. La app Go lo consulta como proxy
-autenticado; el servicio no publica puerto, solo se alcanza por la red de compose y exige
+Servicio propio (no la imagen oficial de spotDL) que recibe enlaces de Spotify o de YouTube,
+los resuelve y deja los archivos en `/data/media/musica/{artista}/{álbum}/{título}.m4a`. Los
+enlaces de Spotify se resuelven con [spotDL](https://spotdl.github.io/spotify-downloader/); los de
+YouTube, con yt-dlp (que es el mismo motor con el que spotDL baja el audio). La app Go lo consulta
+como proxy autenticado; el servicio no publica puerto, solo se alcanza por la red de compose y exige
 el token del módulo en cada petición (ver `../internal/module/module.go`).
 
 ## API que consume la interfaz (a través de la app)
@@ -14,9 +15,9 @@ Todas requieren sesión.
 GET /api/spotdl
 200 {"enabled": true, "items": [job, ...]}
 200 {"enabled": false, "items": []}          # SPOTDL_URL sin configurar
-503 "El servicio de descargas de Spotify no responde."
+503 "El servicio de descargas de música no responde."
 
-POST /api/spotdl   {"url": "https://open.spotify.com/..."}
+POST /api/spotdl   {"url": "https://open.spotify.com/..."}   # o un enlace de YouTube
 200 job                                       # también si ya estaba en cola
 400 "Ese enlace no sirve para descargar."
 429 "Ya tienes 2 descargas en cola; espera a que terminen."
@@ -78,10 +79,12 @@ POST /api/spotdl/{id}/retry                   # sin cuerpo
 - Máximo 3 ejecuciones por trabajo: la original, **un reintento automático** inmediato si
   quedó algo transitorio, y uno que pide el usuario. Vale la pena el automático: los fallos
   de yt-dlp suelen ceder al repetir y solo cuesta volver a pedir las fallidas.
-- Un reintento pide a spotDL solo las URLs de canción que fallaron (spotDL acepta varias);
-  las 124 que ya están no se vuelven a pedir. Si no se sabe cuáles fallaron (toda la
-  ejecución falló, o un trabajo viejo sin su `errors-{id}.txt`), se repite el enlace entero y
-  `--overwrite skip` salta lo descargado.
+- Un reintento de un enlace de Spotify pide a spotDL solo las URLs de canción que fallaron
+  (spotDL acepta varias); las 124 que ya están no se vuelven a pedir. Si no se sabe cuáles
+  fallaron (toda la ejecución falló, o un trabajo viejo sin su `errors-{id}.txt`), se repite el
+  enlace entero y `--overwrite skip` salta lo descargado. Un enlace de YouTube se repite
+  siempre entero: se vuelve a resolver con yt-dlp, el plan es el mismo y `--overwrite skip`
+  deja pasar solo lo que falte.
 - Clasificación de cada línea de `--save-errors` (spotDL 4.6: `{url} - {Excepción}: {mensaje}`):
   - **Permanente** (no se reintenta): `LookupError` (sin resultados en el proveedor),
     `AudioProviderError: No metadata found…` (yt-dlp no obtuvo el video) y las líneas sin URL
@@ -93,6 +96,9 @@ POST /api/spotdl/{id}/retry                   # sin cuerpo
 - Sin nada transitorio, o sin intentos, el trabajo pasa a `finished` con un aviso que dice qué
   quedó sin descargar («3 canciones de «Tomá» no están disponibles: …»). Los nombres salen del
   `--save-file` que spotDL escribe al terminar, sin consultas extra.
+- Si falla yt-dlp al resolver un enlace de YouTube, su mensaje decide: «Video unavailable»,
+  «Private video», «not available» o un video terminado no se reintentan; un error de red, un
+  403 o un 503 sí.
 
 ### Canciones que ya están en la biblioteca
 
@@ -112,9 +118,42 @@ trabajo (no los reintentos) va en dos pasos:
 El aviso final dice cuántas ya estaban («3 canciones ya estaban en la biblioteca.»). Si `save`
 falla, cuenta como un fallo de la ejecución (con su reintento automático); si el filtro falla
 por otra cosa, se baja el enlace entero como antes: es mejor bajar de más que perder canciones.
+Un enlace de YouTube no necesita el paso 1: yt-dlp ya trae el plan, y el filtro usa solo la
+coincidencia de artista, título y duración.
 
-Solo se aceptan enlaces `https://open.spotify.com/(intl-xx/)?{track|album|playlist|artist}/ID`.
-No hay búsqueda de texto: spotDL resuelve el enlace y busca cada pista en YouTube.
+Solo se aceptan enlaces de Spotify (`https://open.spotify.com/(intl-xx/)?{track|album|playlist|artist}/ID`)
+y de YouTube (video, `youtu.be/ID`, o lista). No hay búsqueda de texto: en Spotify, spotDL
+resuelve el enlace y busca cada pista en YouTube; en YouTube, se baja el video elegido.
+
+## Enlaces de YouTube
+
+Se aceptan `youtube.com/watch?v=ID` (también con `music.` o `m.`), `youtu.be/ID` y
+`youtube.com/playlist?list=ID`. No se aceptan Shorts, directos ni canales. Un enlace que
+traiga `v=` y `list=` se toma como el video (sin `v=`, como la lista). Cualquiera se guarda
+canónico (`https://www.youtube.com/watch?v=ID` o `.../playlist?list=ID`), sin parámetros de
+seguimiento.
+
+spotDL 4.6 solo entiende un enlace normal de YouTube cuando viene en pareja con uno de Spotify;
+suelto, intenta buscar su texto y falla. Por eso el servicio no le pasa el enlace: yt-dlp entrega
+los metadatos (`--dump-single-json`, y `--flat-playlist` para una lista) y con ellos se arma el
+`.spotdl` a mano, con `download_url` puesto en el video. Al verlo, spotDL no busca nada y baja
+ese mismo audio. El video, el título y el artista se limpian del ruido de YouTube («(Official
+Video)», «[Lyric Video]», «(Audio)», «(4K)», los sufijos «- Topic» y «VEVO»); para un título
+«Artista - Canción» se toman las dos partes, y si el canal coincide con la de después del guion
+(«BELLAKEO - Peso Pluma, Anitta» en el canal de Peso Pluma) se invierten. Un «ft.» o «feat.» del
+título pasa a los artistas («Despacito ft. Daddy Yankee» → «Despacito»); el nombre que trae YouTube
+Music se deja tal cual, como lo nombra Spotify. Un mismo video repetido en la lista se baja una vez.
+Una lista `OLAK5uy_…` es un álbum de YouTube Music: sus canciones van juntas en la carpeta del
+álbum, con el artista que más se repite. Las entradas privadas o borradas de una lista se
+saltan y se avisan al final. Un directo o un video que ya no existe termina el trabajo sin
+reintento (es «no está disponible», no un fallo transitorio).
+
+Como el video lo eligió la persona, no se le exige canal oficial: por eso ese trabajo corre con
+`PALOBOX_EXPLICIT=1` (ver «Primero la fuente oficial»). Una lista queda además como playlist en
+Tu biblioteca, igual que una de Spotify. Para no saltar una versión distinta por error, en
+YouTube el filtro de duplicados solo mira artista, título y ±3 s de duración (sin la regla del
+sencillo, que ahí compara un álbum que YouTube no trae). El título se compara también sin el
+invitado: un «Mía» de YouTube reconoce el «Mía (feat. Drake)» que ya bajó Spotify.
 
 ## Servicio interno
 
@@ -124,7 +163,7 @@ Toda petición, incluida `/health`, lleva `Authorization: Bearer <token>` (si no
 
 | Método | Ruta | Uso |
 | --- | --- | --- |
-| GET | `/health` | `{"ok":true,"active":N,"spotdl":"4.6.0","deno":"..."}`; 503 si falta spotDL |
+| GET | `/health` | `{"ok":true,"active":N,"spotdl":"4.6.0","yt-dlp":"…","deno":"…"}`; 503 si falta spotDL |
 | GET | `/jobs` | lista de trabajos |
 | POST | `/jobs` | `{"url": ...}` → 201 job |
 | POST | `/jobs/{id}/retry` | 200 job en cola; 403 ajeno, 409 si no está en `error` o sin intentos, 429 por límites |
@@ -151,6 +190,7 @@ La base agrega sola al arrancar las columnas que le falten (`attempts`, `failed`
 | `JOB_TIMEOUT` | `43200` | segundos por trabajo |
 | `SPOTDL_OFFICIAL` | `1` | `1`: una canción se baja de un canal verificado o «Artista - Topic», y solo si no existe, del video que mejor coincida; `0`: siempre de ese (como hace spotDL) |
 | `SPOTDL_BIN` | `spotdl` | binario (los tests usan uno falso) |
+| `YTDLP_BIN` | `yt-dlp` | binario que resuelve los enlaces de YouTube (viene con spotDL) |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | — | credenciales propias de Spotify; se pasan a spotDL por su `config.json` (0600), nunca por la línea de comandos. spotDL 4.6 no las usa salvo con su API oficial, que aquí no se activa (ver «Velocidad») |
 | `SPOTDL_COOKIE_FILE` | — | `cookies.txt` de YouTube si aparecen bloqueos |
 
@@ -173,6 +213,9 @@ Probado contra 30 canciones al azar de la biblioteca: 24 venían de canales veri
 - **Sin fuente oficial**: solo si tampoco hay ninguna se baja el video que eligió spotDL, que puede ser otra
   versión o de un canal cualquiera. Queda en el registro del servicio como «sin fuente oficial: … se baja de …».
   Antes esas canciones quedaban como «no disponible».
+- **Enlaces de YouTube**: cuando la persona pega el video, ese manda. El trabajo corre con
+  `PALOBOX_EXPLICIT=1` y `spotdl_fast.py` no revisa el canal: se baja exactamente ese audio, sea de
+  quien sea el canal.
 
 ## Velocidad
 
@@ -202,8 +245,9 @@ Lo que queda a decisión de quien instala:
 ## Desarrollo
 
 `server.py` (HTTP, trabajador y spotDL), `store.py` (cola en SQLite), `library.py` (biblioteca en
-disco y etiquetas MP3), `results.py` (salida de spotDL y reglas de resultado) y `spotdl_fast.py`
-(el spotDL que se ejecuta). Cada módulo tiene su `test_*.py`.
+disco y etiquetas MP3), `results.py` (salida de spotDL y reglas de resultado), `links.py` (enlaces
+aceptados), `youtube.py` (metadatos de yt-dlp y plan de YouTube) y `spotdl_fast.py` (el spotDL
+que se ejecuta). Cada módulo tiene su `test_*.py`.
 
 ```sh
 python3 -m unittest -v        # todas las pruebas, sin red

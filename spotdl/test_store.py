@@ -47,6 +47,14 @@ class StoreTest(unittest.TestCase):
         self.store.progress(job["id"], results.Feed())  # aún sin datos: no borra el total
         self.assertEqual(self.store.get(job["id"])["total"], 1)
 
+    def test_un_video_de_youtube_es_cancion_suelta(self):
+        video = self.store.create("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        lista = self.store.create("https://www.youtube.com/playlist?list=PL1234567890abcdef")
+        self.assertEqual((video["total"], lista["total"]), (1, 0))
+        self.assertEqual(self.store.active_count(tracks=True), 1)
+        self.assertEqual(self.store.active_count(tracks=False), 1)
+        self.assertEqual(self.store.next_queued()["id"], video["id"])  # la canción suelta pasa primero
+
     def test_reanuda_y_conserva_lo_terminado(self):
         uno = self.store.create("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
         dos = self.store.create("https://open.spotify.com/album/1ATL5GLyefJaxhQzSPVrLX")

@@ -14,7 +14,8 @@ publica YouTube Music). Si el video elegido no lo es (o no hubo resultado), hay 
 se busca la canción en YouTube y se toma, entre los videos de un canal verificado del propio artista cuyo
 título la nombre, el de duración más parecida, sin tope de diferencia (puede ser la versión del videoclip).
 Solo si tampoco hay se baja lo que eligió spotDL, y queda anotado en el registro como «sin fuente oficial».
-Se apaga con SPOTDL_OFFICIAL=0 (siempre lo que elija spotDL).
+Se apaga con SPOTDL_OFFICIAL=0 (siempre lo que elija spotDL), y PALOBOX_EXPLICIT=1 lo apaga para un
+trabajo concreto: cuando la persona pegó el enlace de YouTube, ese video manda aunque su canal no sea oficial.
 
 Lo demás es spotDL tal cual.
 """
@@ -61,6 +62,12 @@ def shared(fn, names):
 def official(data):
     """El video es del artista: canal verificado, o canal «Artista - Topic» de YouTube Music."""
     return data.get("channel_is_verified") is True or str(data.get("channel") or "").endswith(" - Topic")
+
+
+def keep_official(env=None):
+    """¿Se exige canal oficial? No para un enlace de YouTube elegido por la persona (PALOBOX_EXPLICIT=1)."""
+    env = os.environ if env is None else env
+    return env.get("SPOTDL_OFFICIAL", "1") != "0" and env.get("PALOBOX_EXPLICIT") != "1"
 
 
 # Sin fuente oficial se acepta lo que spotDL habría elegido. relaxed apaga el rechazo en este hilo mientras se
@@ -201,7 +208,7 @@ if __name__ == "__main__":
     BaseClient._get_auth_vars = shared(BaseClient._get_auth_vars, token)
     BaseClient.get_session = shared(BaseClient.get_session, ("js_pack", "server_cfg", "client_version", "device_id", *token))
     BaseClient.get_client_token = shared(BaseClient.get_client_token, ("client_token",))
-    if os.environ.get("SPOTDL_OFFICIAL", "1") != "0":
+    if keep_official():
         AudioProvider.get_download_metadata = only_official(AudioProvider.get_download_metadata, AudioProviderError)
         AudioProvider.search = second_chance(AudioProvider.search, youtube_official)
     sys.exit(console_entry_point())

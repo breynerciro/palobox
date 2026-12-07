@@ -6,6 +6,8 @@ import logging
 import os
 import unicodedata
 
+from youtube import featuring
+
 log = logging.getLogger("spotdl.servicio")
 
 
@@ -61,7 +63,11 @@ def index_library(music_dir):
         for name in files:
             stem, ext = os.path.splitext(name)
             if ext.lower() == ".m4a":
-                index[(norm(parts[0]), norm(stem))].append(os.path.join(root, name))
+                path = os.path.join(root, name)
+                index[(norm(parts[0]), norm(stem))].append(path)
+                # También sin el invitado: el «Mía (feat. Drake)» de Spotify es el «Mía» de un video.
+                if (bare := norm(featuring(stem)[0])) != norm(stem):
+                    index[(norm(parts[0]), bare)].append(path)
     return index
 
 
@@ -97,11 +103,14 @@ def drop_partial(music_dir, since, titles):
                 log.warning("no se pudo revisar %s: %s", path, exc)
 
 
-def filter_plan(songs, index):
+def filter_plan(songs, index, album_rules=True):
     """(a bajar, saltadas): se salta la canción que ya está en disco con el mismo artista y
     título, ±3 s de duración y un álbum igual o más grande. Si llega un sencillo y en disco está
     la versión de un álbum, se salta aunque duren distinto (radio edit, otra intro). Si solo está
-    el sencillo, la versión del álbum sí se baja (la app Go borra luego el sencillo)."""
+    el sencillo, la versión del álbum sí se baja (la app Go borra luego el sencillo).
+
+    album_rules=False (enlaces de YouTube, sin álbum ni totales de Spotify): solo la coincidencia
+    de artista, título y duración; sin la regla del sencillo, que ahí saltaría otra versión."""
     tags = {}
 
     def read(path):
@@ -120,15 +129,25 @@ def filter_plan(songs, index):
         paths = {p for a in artists for p in index.get((a, title), ())}
         # spotDL nombra la carpeta del sencillo como la canción; Spotify solo llama sencillo a un
         # lanzamiento de 1 a 3 canciones, así que un álbum que se llama como una de ellas no lo es.
-        single = norm(song.get("album_name")) == title and (song.get("tracks_count") or 0) <= 3
-        found = any(
-            t and norm(t["title"]) == title and artists & {norm(a) for a in t["artists"]}
-            and (
-                abs(t["duration"] - (song.get("duration") or 0)) <= 3
-                and t["total"] >= (song.get("tracks_count") or 0)
-                or single and (norm(os.path.basename(os.path.dirname(p))) != title or t["total"] > 3)
-            )
-            for p, t in ((p, read(p)) for p in sorted(paths))
+        single = (
+            album_rules
+            and norm(song.get("album_name")) == title
+            and (song.get("tracks_count") or 0) <= 3
         )
+
+        def known(path, t):
+            if not (t and artists & {norm(a) for a in t["artists"]}):
+                return False
+            # De YouTube el título llega sin el invitado; en disco puede tenerlo (bajado de Spotify).
+            if title not in (norm(t["title"]), *(() if album_rules else (norm(featuring(t["title"])[0]),))):
+                return False
+            near = abs(t["duration"] - (song.get("duration") or 0)) <= 3
+            if not album_rules:  # de YouTube solo se comparan artista, título y duración
+                return near
+            return (near and t["total"] >= (song.get("tracks_count") or 0)) or (
+                single and (norm(os.path.basename(os.path.dirname(path))) != title or t["total"] > 3)
+            )
+
+        found = any(known(p, read(p)) for p in sorted(paths))
         (skipped if found else todo).append(song)
     return todo, skipped

@@ -48,6 +48,31 @@ class UrlTest(unittest.TestCase):
         ):
             self.assertIsNone(server.clean_url(raw), repr(raw))
 
+    def test_youtube_canoniza(self):
+        casos = {
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com/watch?v=dQw4w9WgXcQ&si=abc&t=42": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1234567890abcdef": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            " https://youtu.be/dQw4w9WgXcQ?si=abc ": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/playlist?list=PL1234567890abcdef": "https://www.youtube.com/playlist?list=PL1234567890abcdef",
+            "https://music.youtube.com/playlist?list=OLAK5uy_abcdefghijklmnop": "https://www.youtube.com/playlist?list=OLAK5uy_abcdefghijklmnop",
+        }
+        for raw, want in casos.items():
+            self.assertEqual(server.clean_url(raw), want, raw)
+
+    def test_rechaza_lo_que_no_es_youtube(self):
+        for raw in (
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+            "https://www.youtube.com/live/dQw4w9WgXcQ",
+            "https://www.youtube.com/@canal",
+            "https://www.youtube.com/watch?v=corto",
+            "https://www.youtube.com/playlist?list=corta",
+            "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+            "https://evil.example/watch?v=dQw4w9WgXcQ",
+        ):
+            self.assertIsNone(server.clean_url(raw), raw)
+
 
 class ServiceTest(unittest.TestCase):
     """Arranca el servicio real y un spotDL falso que solo imprime y escribe lo pedido."""
@@ -55,11 +80,13 @@ class ServiceTest(unittest.TestCase):
     CABECERA = """#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 args = sys.argv[1:]
-# Un download de un .spotdl deja en el log las URLs que traía (el archivo se borra al terminar).
+# Un download de un .spotdl deja en el log las URLs que traía (el archivo se borra al terminar),
+# el plan completo (para ver download_url y compañía) y si el trabajo era de un enlace explícito.
 todo = [s["url"] for a in args[1:2] if a.endswith(".spotdl") for s in json.load(open(a))]
+plan = [json.load(open(a)) for a in args[1:2] if a.endswith(".spotdl")]
 if os.environ.get("FAKE_LOG"):
     with open(os.environ["FAKE_LOG"], "a") as f:
-        f.write(json.dumps({"args": args, "home": os.environ.get("HOME"), "deno": os.environ.get("DENO_DIR"), "todo": todo}) + "\\n")
+        f.write(json.dumps({"args": args, "home": os.environ.get("HOME"), "deno": os.environ.get("DENO_DIR"), "todo": todo, "plan": plan[0] if plan else None, "explicit": os.environ.get("PALOBOX_EXPLICIT")}) + "\\n")
 if args and args[0] == "--version":
     print("4.6.0")
     sys.exit(0)
@@ -80,11 +107,15 @@ for i in range(1, 4):
         self.addCleanup(self.tmp.cleanup)
         self.data = os.path.join(self.tmp.name, "data")
         self.bin = os.path.join(self.tmp.name, "fake-spotdl")
+        self.yt = os.path.join(self.tmp.name, "fake-ytdlp")
         self.log = os.path.join(self.tmp.name, "calls.jsonl")
+        self.ytlog = self.log + ".yt"
         os.environ["FAKE_LOG"] = self.log
         self.addCleanup(os.environ.pop, "FAKE_LOG", None)
         self.script(self.OK)
-        self.settings = server.Settings(data_dir=self.data, spotdl_bin=self.bin, threads=2, max_active=1, token=self.TOKEN)
+        self.ytdlp(self.VIDEO)  # ante cualquier enlace, este video (las pruebas de YouTube lo cambian)
+        self.settings = server.Settings(data_dir=self.data, spotdl_bin=self.bin, youtube_bin=self.yt,
+                                        threads=2, max_active=1, token=self.TOKEN)
         self.service = server.Service(self.settings)
         self.service.start()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(self.service))
@@ -101,11 +132,31 @@ for i in range(1, 4):
     def script(self, cuerpo):
         # Se escribe aparte y se renombra: el archivo anterior puede seguir en ejecución (un trabajo recién
         # cancelado que aún no muere) y Linux no deja abrirlo para escribir («Text file busy»).
-        tmp = self.bin + ".nuevo"
+        self.binary(self.bin, self.CABECERA + cuerpo)
+
+    def ytdlp(self, info, error="ERROR: Video unavailable"):
+        """Un yt-dlp falso: entrega este JSON (o falla) y deja la llamada en su propio log."""
+        cuerpo = (
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "if os.environ.get('FAKE_LOG'):\n"
+            "    open(os.environ['FAKE_LOG'] + '.yt', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "if sys.argv[1:2] == ['--version']:\n"
+            "    print('2026.01.01')\n"
+            "    sys.exit(0)\n"
+        )
+        if info is None:
+            cuerpo += f"print({error!r}, file=sys.stderr)\nsys.exit(1)\n"
+        else:
+            cuerpo += f"print(json.dumps({info!r}))\n"
+        self.binary(self.yt, cuerpo)
+
+    def binary(self, path, texto):
+        tmp = path + ".nuevo"
         with open(tmp, "w", encoding="utf-8") as f:
-            f.write(self.CABECERA + cuerpo)
+            f.write(texto)
         os.chmod(tmp, 0o755)
-        os.replace(tmp, self.bin)
+        os.replace(tmp, path)
 
     def request(self, method, path, body=None, timeout=10, user="ana", admin=False, token=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -144,6 +195,13 @@ for i in range(1, 4):
     def llamadas(self):
         try:
             with open(self.log, encoding="utf-8") as f:
+                return [json.loads(l) for l in f if l.strip()]
+        except FileNotFoundError:
+            return []
+
+    def llamadas_yt(self):
+        try:
+            with open(self.ytlog, encoding="utf-8") as f:
                 return [json.loads(l) for l in f if l.strip()]
         except FileNotFoundError:
             return []
@@ -263,6 +321,97 @@ if lines:
     TRACKS = [f"https://open.spotify.com/track/{'T' * 20}{i:02d}" for i in range(1, 6)]
     YTDLP = "AudioProviderError: YT-DLP download error - https://music.youtube.com/watch?v=abc"
     SIN_RESULTADOS = "LookupError: No results found for song: Artista - Canción"
+
+    # Un spotDL falso para los enlaces de YouTube: anuncia cada canción del .spotdl y su avance.
+    YT_OK = """
+songs = [s['url'] for a in args[1:2] if a.endswith('.spotdl') for s in json.load(open(a))]
+for i, u in enumerate(songs, 1):
+    print('Downloaded "Canción %d": %s' % (i, u), flush=True)
+    print('%d/%d complete' % (i, len(songs)), flush=True)
+"""
+
+    # Lo que entrega yt-dlp -J: un video de un canal de artista, con ruido de formato en el título.
+    VIDEO = {
+        "_type": "video", "id": "dQw4w9WgXcQ",
+        "title": "Rick Astley - Never Gonna Give You Up (Official Video)",
+        "uploader": "Rick Astley", "channel": "Rick Astley", "duration": 213,
+        "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq.jpg",
+        "upload_date": "20091025", "is_live": False,
+    }
+    # Lo que entrega yt-dlp -J --flat-playlist: títulos y duración, y una entrada privada.
+    LISTA_YT = {
+        "_type": "playlist", "id": "PL1234567890abcdef", "title": "Mix de prueba", "uploader": "Canal",
+        "entries": [
+            {"id": "aaaaaaaaaaa", "title": "Daft Punk - One More Time", "duration": 320, "is_available": True},
+            {"id": "bbbbbbbbbbb", "title": "Dua Lipa - Levitating", "duration": 203, "is_available": True},
+            {"id": "ccccccccccc", "title": "[Private video]", "is_available": False},
+        ],
+    }
+
+    def test_youtube_video(self):
+        self.script(self.YT_OK)
+        _, job = self.request("POST", "/jobs", {"url": "https://youtu.be/dQw4w9WgXcQ?si=abc"})
+        self.assertEqual(job["url"], "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        fin = self.esperar(job["id"], ("finished",))
+        self.assertEqual(fin["title"], "Rick Astley - Never Gonna Give You Up")  # sin «(Official Video)»
+        self.assertEqual((fin["total"], fin["done"], fin["progress"]), (1, 1, 1.0))
+        self.assertEqual(fin["notice"], "«Rick Astley - Never Gonna Give You Up» ya está en tu biblioteca.")
+        # yt-dlp recibió el enlace canónico, sin el seguimiento, y sin pedir la lista plana.
+        self.assertEqual(self.llamadas_yt(), [[
+            "--dump-single-json", "--no-warnings", "--no-progress",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ]])
+        # spotDL recibió un .spotdl con download_url: baja ese video sin buscar en YouTube, y con el
+        # aviso de que el enlace lo eligió la persona (spotdl_fast.py no le exige canal oficial).
+        llamada = [c for c in self.llamadas() if c["args"][0] == "download"][0]
+        self.assertEqual(llamada["args"][1], os.path.join(self.settings.state_dir, f"to-download-{job['id']}.spotdl"))
+        cancion = llamada["plan"][0]
+        self.assertEqual(cancion["download_url"], "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        self.assertEqual(cancion["name"], "Never Gonna Give You Up")
+        self.assertEqual((cancion["artist"], cancion["album_name"]), ("Rick Astley", "Never Gonna Give You Up"))
+        self.assertEqual(cancion["album_id"], "")  # no None: spotDL no vuelve a Spotify a completarla
+        self.assertEqual((cancion["tracks_count"], cancion["track_number"]), (1, 1))
+        self.assertEqual(llamada["explicit"], "1")
+        # Ningún paso de Spotify: ni save ni config de credenciales.
+        self.assertEqual([c["args"][0] for c in self.llamadas()], ["download"])
+
+    def test_youtube_playlist(self):
+        self.ytdlp(self.LISTA_YT)
+        self.script(self.YT_OK)
+        _, job = self.request("POST", "/jobs", {"url": "https://music.youtube.com/playlist?list=PL1234567890abcdef"})
+        fin = self.esperar(job["id"], ("finished",))
+        self.assertEqual(fin["title"], "Mix de prueba")
+        self.assertEqual((fin["total"], fin["done"]), (2, 2))
+        self.assertIn("1 canción de «Mix de prueba» no está disponible", fin["notice"])  # la privada
+        args = self.llamadas_yt()[0]
+        self.assertIn("--flat-playlist", args)
+        plan = [c for c in self.llamadas() if c["args"][0] == "download"][0]["plan"]
+        self.assertEqual([s["name"] for s in plan], ["One More Time", "Levitating"])
+        self.assertEqual([s["artist"] for s in plan], ["Daft Punk", "Dua Lipa"])
+        self.assertEqual([s["track_number"] for s in plan], [1, 2])
+        self.assertEqual([s["tracks_count"] for s in plan], [2, 2])
+        self.assertEqual([s["download_url"] for s in plan],
+                         ["https://www.youtube.com/watch?v=aaaaaaaaaaa", "https://www.youtube.com/watch?v=bbbbbbbbbbb"])
+        # Queda guardada para reanudar y para armar la playlist en Tu biblioteca.
+        self.assertEqual([s[1] for s in self.service.store.songs(job["id"])], ["One More Time", "Levitating"])
+        self.assertEqual(fin["tracks"], [])  # el spotDL de mentira no escribe archivos
+
+    def test_youtube_sin_video_avisa_y_no_reintenta(self):
+        self.ytdlp(None)  # yt-dlp sale con error: el video no existe o está bloqueado
+        _, job = self.request("POST", "/jobs", {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"})
+        fin = self.esperar(job["id"], ("finished",))
+        self.assertIn("no está disponible", fin["notice"])
+        self.assertEqual(fin["attempts"], 1)  # no es transitorio: no se reintenta solo
+        self.assertEqual(self.llamadas(), [])  # ni siquiera llegó a spotDL
+        self.assertEqual([c["args"][0] for c in self.llamadas()], [])
+
+    def test_youtube_si_falla_la_red_reintenta(self):
+        self.ytdlp(None, "ERROR: Unable to download webpage: HTTP Error 503")  # pasajero: se reintenta
+        _, job = self.request("POST", "/jobs", {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"})
+        fin = self.esperar(job["id"], ("error",))
+        self.assertEqual(fin["attempts"], 2)  # el automático; el segundo tampoco pudo
+        self.assertIn("no se pudo descargar", fin["error"])
+        self.assertEqual(fin["notice"], "")  # sigue reintentable: aún no hay aviso definitivo
 
     def lista(self, fail, **cfg):
         with open(self.log + ".cfg", "w", encoding="utf-8") as f:

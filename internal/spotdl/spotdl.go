@@ -1,5 +1,5 @@
-// Package spotdl atiende las descargas de Spotify (spotDL) para la biblioteca de música.
-// La app solo autentica y reenvía: el servicio spotDL es el dueño de la cola, de su
+// Package spotdl atiende las descargas de música (enlaces de Spotify y de YouTube) para la
+// biblioteca. La app solo autentica y reenvía: el servicio spotDL es el dueño de la cola, de su
 // SQLite y del proceso, y escribe los MP3 directamente en media/musica.
 // El servicio no se publica y exige el token del módulo (ver internal/module).
 package spotdl
@@ -17,7 +17,7 @@ import (
 type Handler struct {
 	Module module.Module // sin URL = sección desactivada
 	Full   func() bool   // la biblioteca llegó a su tope de canciones: solo el administrador sigue descargando
-	// Playlist crea, a quien pidió la descarga, la playlist de Spotify que terminó de bajar (una vez por trabajo).
+	// Playlist crea, a quien pidió la descarga, la playlist que terminó de bajar (una vez por trabajo).
 	Playlist func(owner, job, name string, paths []string)
 }
 
@@ -33,6 +33,13 @@ func (h *Handler) room(u httpx.User) error {
 // spotifyRe acepta los cuatro tipos de Spotify, con o sin prefijo de idioma, y descarta
 // cualquier parámetro de seguimiento (?si=...).
 var spotifyRe = regexp.MustCompile(`^https://open\.spotify\.com/(?:intl-[A-Za-z-]{2,10}/)?(track|album|playlist|artist)/([A-Za-z0-9]{16,40})(?:[/?#].*)?$`)
+
+// Los enlaces de YouTube: un video (watch?v= o youtu.be) o una lista (playlist?list=, o watch?list=
+// sin video). Se rechazan Shorts, directos y canales. Si el enlace trae v= y list= manda el video.
+var youtubeVideoRe = regexp.MustCompile(`^https://(?:www\.|m\.|music\.)?youtube\.com/watch\?(?:[^#]*&)?v=([A-Za-z0-9_-]{11})(?:[&#].*)?$`)
+var youtubeWatchListRe = regexp.MustCompile(`^https://(?:www\.|m\.|music\.)?youtube\.com/watch\?(?:[^#]*&)?list=([A-Za-z0-9_-]{12,64})(?:[&#].*)?$`)
+var youtubeShortRe = regexp.MustCompile(`^https://(?:www\.)?youtu\.be/([A-Za-z0-9_-]{11})(?:[?#].*)?$`)
+var youtubeListRe = regexp.MustCompile(`^https://(?:www\.|m\.|music\.)?youtube\.com/playlist\?(?:[^#]*&)?list=([A-Za-z0-9_-]{12,64})(?:[&#].*)?$`)
 var idRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 // Job es un trabajo tal como lo devuelve el servicio.
@@ -54,17 +61,29 @@ type Job struct {
 	Tracks   []string `json:"tracks,omitempty"` // del servicio a la app: las canciones de una playlist terminada, en orden
 }
 
-// spotifyURL valida el enlace en la app y lo devuelve canónico (sin idioma ni parámetros).
-func spotifyURL(raw string) (string, error) {
+// downloadURL valida el enlace en la app y lo devuelve canónico: de Spotify, sin idioma ni
+// parámetros; de YouTube, watch?v=ID o playlist?list=ID.
+func downloadURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 512 {
 		return "", httpx.Error(400, "Ese enlace no sirve para descargar.")
 	}
-	m := spotifyRe.FindStringSubmatch(raw)
-	if m == nil {
-		return "", httpx.Error(400, "Ese enlace no sirve para descargar.")
+	if m := spotifyRe.FindStringSubmatch(raw); m != nil {
+		return "https://open.spotify.com/" + m[1] + "/" + m[2], nil
 	}
-	return "https://open.spotify.com/" + m[1] + "/" + m[2], nil
+	if m := youtubeVideoRe.FindStringSubmatch(raw); m != nil {
+		return "https://www.youtube.com/watch?v=" + m[1], nil
+	}
+	if m := youtubeShortRe.FindStringSubmatch(raw); m != nil {
+		return "https://www.youtube.com/watch?v=" + m[1], nil
+	}
+	if m := youtubeWatchListRe.FindStringSubmatch(raw); m != nil { // página de una lista, sin video
+		return "https://www.youtube.com/playlist?list=" + m[1], nil
+	}
+	if m := youtubeListRe.FindStringSubmatch(raw); m != nil {
+		return "https://www.youtube.com/playlist?list=" + m[1], nil
+	}
+	return "", httpx.Error(400, "Ese enlace no sirve para descargar.")
 }
 
 // List devuelve las descargas de quien pregunta; la cola completa solo al administrador y solo si la pide
@@ -83,7 +102,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request, u httpx.User) err
 	for i := range items {
 		items[i].Mine = items[i].Owner == u.Name || u.Admin
 		// La playlist se crea aunque la lista la pida otro: no depende de que su dueño vuelva a entrar.
-		if j := items[i]; len(j.Tracks) > 0 && h.Playlist != nil && j.Status == "finished" && strings.Contains(j.URL, "/playlist/") {
+		if j := items[i]; len(j.Tracks) > 0 && h.Playlist != nil && j.Status == "finished" && strings.Contains(j.URL, "/playlist") {
 			h.Playlist(j.Owner, j.ID, j.Title, j.Tracks)
 		}
 		items[i].Tracks = nil // a la interfaz no le sirven
@@ -101,7 +120,7 @@ func (h *Handler) Add(w http.ResponseWriter, r *http.Request, u httpx.User) erro
 	if err := httpx.ReadJSON(w, r, &in); err != nil {
 		return err
 	}
-	url, err := spotifyURL(in.URL)
+	url, err := downloadURL(in.URL)
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,12 @@ import sqlite3
 import threading
 import time
 
+import links
+
+# Canción suelta (tope propio y primero en la cola): una pista de Spotify o un video de YouTube.
+# Va como SQL porque lo consultan el tope, el orden y el total con el que nace el trabajo.
+SINGLE = "url LIKE '%/track/%' OR url LIKE '%youtube.com/watch%'"
+
 
 class Store:
     """Cola persistente en SQLite; el servicio es su único dueño."""
@@ -99,7 +105,7 @@ class Store:
             self.db.execute(
                 "INSERT INTO jobs(id, url, title, status, current, total, done, error, created, owner) "
                 "VALUES(?, ?, '', 'queued', '', ?, 0, '', ?, ?)",
-                (jid, url, 1 if "/track/" in url else 0, int(time.time() * 1000), owner),
+                (jid, url, 1 if links.single(url) else 0, int(time.time() * 1000), owner),
             )
             self.db.commit()
         return self.get(jid)
@@ -109,7 +115,7 @@ class Store:
         sql = "SELECT COUNT(*) FROM jobs WHERE status IN ('queued', 'downloading')"
         args = ()
         if tracks is not None:
-            sql += f" AND url {'' if tracks else 'NOT '}LIKE '%/track/%'"
+            sql += f" AND ({SINGLE})" if tracks else f" AND NOT ({SINGLE})"
         if owner is not None:
             sql, args = sql + " AND owner=?", (owner,)
         with self.lock:
@@ -130,7 +136,7 @@ class Store:
         with self.lock:
             row = self.db.execute(
                 "SELECT * FROM jobs WHERE status='queued' "
-                "ORDER BY instr(url, '/track/') = 0, created, rowid LIMIT 1"
+                f"ORDER BY CASE WHEN {SINGLE} THEN 0 ELSE 1 END, created, rowid LIMIT 1"
             ).fetchone()
         return job_json(row) if row else None
 
@@ -139,7 +145,7 @@ class Store:
         with self.lock:
             cur = self.db.execute(
                 "UPDATE jobs SET status='downloading', done=0, "
-                "total=CASE WHEN instr(url, '/track/') > 0 THEN 1 ELSE 0 END, "
+                f"total=CASE WHEN {SINGLE} THEN 1 ELSE 0 END, "
                 "current='', error='' WHERE id=? AND status='queued'",
                 (jid,),
             )

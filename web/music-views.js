@@ -154,7 +154,8 @@ function shelves(d, extra) {
   return frag(out);
 }
 
-// Buscar: un solo campo. Un enlace de Spotify se ofrece para descargar; cualquier otro texto busca en la biblioteca.
+// Buscar: un solo campo. Un enlace de Spotify o de YouTube se ofrece para descargar; cualquier otro
+// texto busca en la biblioteca.
 
 let query = ''; // texto del buscador
 let searchTimer;
@@ -168,12 +169,12 @@ $('#search').oninput = (e) => {
   clearTimeout(searchTimer);
   $('#search-clear').hidden = !e.target.value;
   // Espera a que deje de escribir; un enlace pegado no tiene nada que autocompletar.
-  searchTimer = setTimeout(() => setQuery(e.target.value), spotifyLinks(e.target.value).length ? 0 : 200);
+  searchTimer = setTimeout(() => setQuery(e.target.value), downloadLinks(e.target.value).length ? 0 : 200);
 };
 $('#searchbox').onsubmit = (e) => {
   e.preventDefault();
   const v = $('#search').value.trim();
-  if (spotifyLinks(v).length) {
+  if (downloadLinks(v).length) {
     if (v === query) return $('#view .dl-go')?.click(); // Enter sobre el enlace ya mostrado: descargar
   } else remember(v);
   $('#search').blur();
@@ -196,17 +197,47 @@ export function syncSearchBox() {
   searchMode();
 }
 
-// spotifyLinks saca todos los enlaces de open.spotify.com (con intl-xx y ?si=) y URIs spotify: del texto, canónicos
-// y sin repetir. Varios pegados de una vez pueden llegar sin separación (el campo quita los saltos de línea):
-// el id se corta donde empieza el siguiente enlace.
+// downloadLinks saca del texto los enlaces de Spotify (open.spotify.com, con intl-xx y ?si=, o URI
+// spotify:) y los de YouTube (watch?v=, youtu.be y playlist?list=), canónicos y sin repetir. Varios
+// pegados de una vez pueden llegar sin separación (el campo quita los saltos de línea): el id se
+// corta donde empieza el siguiente enlace.
 const ID = '([A-Za-z0-9]{16,40}?)(?=https?:|spotify:|[^A-Za-z0-9]|$)';
 const SPOTIFY = new RegExp(`open\\.spotify\\.com/(?:intl-[A-Za-z-]{2,10}/)?(track|album|playlist|artist)/${ID}|spotify:(track|album|playlist|artist):${ID}`, 'g');
 const KINDS = { track: 'canción', album: 'álbum', playlist: 'playlist', artist: 'artista' };
-function spotifyLinks(text) {
+
+// youtubeLink lee un enlace ya aislado del texto (el servidor repite esta validación).
+function youtubeLink(raw) {
+  let u;
+  try { u = new URL(raw.replace(/[)\].,;:!?'"»]+$/, '')); } catch { return null; }
+  if (u.hostname === 'youtu.be' || u.hostname === 'www.youtu.be') {
+    const id = u.pathname.slice(1).replace(/\/+$/, '');
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? { kind: 'track', url: `https://www.youtube.com/watch?v=${id}` } : null;
+  }
+  if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(u.hostname)) return null;
+  if (u.pathname === '/watch') { // con v= manda el video, aunque además traiga &list=
+    const id = u.searchParams.get('v');
+    if (/^[A-Za-z0-9_-]{11}$/.test(id || '')) return { kind: 'track', url: `https://www.youtube.com/watch?v=${id}` };
+    const list = u.searchParams.get('list'); // sin video: es la página de una lista
+    return /^[A-Za-z0-9_-]{12,64}$/.test(list || '') ? { kind: 'playlist', url: `https://www.youtube.com/playlist?list=${list}` } : null;
+  }
+  if (u.pathname === '/playlist') {
+    const list = u.searchParams.get('list');
+    return /^[A-Za-z0-9_-]{12,64}$/.test(list || '') ? { kind: 'playlist', url: `https://www.youtube.com/playlist?list=${list}` } : null;
+  }
+  return null; // Shorts, directos y canales no se descargan
+}
+
+function downloadLinks(text) {
   const out = new Map();
   for (const m of text.matchAll(SPOTIFY)) {
     const kind = m[1] || m[3], url = `https://open.spotify.com/${kind}/${m[2] || m[4]}`;
     out.set(url, { kind, url });
+  }
+  // Un enlace por trozo: el split deja cada https:// al comienzo de su trozo, así un watch con
+  // &list= cuenta como el video y no como su lista.
+  for (const chunk of text.split(/(?=https?:\/\/)/)) {
+    const link = youtubeLink(chunk.split(/\s/)[0]);
+    if (link) out.set(link.url, link);
   }
   return [...out.values()];
 }
@@ -228,8 +259,8 @@ function remember(q) {
 
 function searchView() {
   searching?.abort();
-  const links = spotifyLinks(query);
-  if (links.length && !offline.active) return linkView(links); // descargar de Spotify necesita conexión
+  const links = downloadLinks(query);
+  if (links.length && !offline.active) return linkView(links); // descargar necesita conexión
   return query.length < 2 ? suggestView() : resultsView(query);
 }
 
@@ -320,7 +351,7 @@ async function linkView(links) {
     btn));
 }
 
-// Descargas de Spotify (/api/spotdl): el avance se ve solo en Tu biblioteca.
+// Descargas de música (/api/spotdl): el avance se ve solo en Tu biblioteca.
 // downloads devuelve { node, paint }, false si el servicio no está activado o null si no responde.
 // El servicio decide los estados: queued/downloading corren, error se puede reintentar y
 // finished ya no es una fila sino un aviso que se muestra una vez y se borra.
@@ -442,7 +473,7 @@ async function libraryView() {
   filters.setAttribute('role', 'group');
   filters.setAttribute('aria-label', 'Filtrar la biblioteca');
   const saved = offlineBox();
-  // Con algo encima (descargas de Spotify o lo guardado en el celular), el título separa la biblioteca de eso.
+  // Con algo encima (descargas o lo guardado en el celular), el título separa la biblioteca de eso.
   return frag(filters,
     el('div', { className: 'toolbar lib-tools' }, order, el('span', { className: 'spacer' }), layout, !offline.active && add),
     dl?.node, saved, (dl || saved) && heading('Biblioteca'), box);

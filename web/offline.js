@@ -7,7 +7,7 @@
 // - Los datos (qué está descargado, sus álbumes, playlists y me gusta) van en localStorage.
 // - Sin conexión, api() (session.js) no va a la red: handle() responde lo mismo que respondería el servidor,
 //   pero armado solo con lo descargado. Las pantallas no cambian: reciben menos música.
-// Jam, Connect, descargas de Spotify y cualquier cambio (me gusta, playlists) necesitan conexión.
+// Jam, Connect, descargas de música y cualquier cambio (me gusta, playlists) necesitan conexión.
 const AUDIO = 'palobox-offline-audio';
 const COMPACT = 'palobox-offline-opus'; // el audio en la versión compacta va en su propia caché (ver toCompact)
 const KEY = 'palobox.offline';

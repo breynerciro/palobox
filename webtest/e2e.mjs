@@ -268,6 +268,11 @@ try {
     const said = await js(`return document.querySelector('#view').textContent`);
     must(/no están activadas|Descargar 2 canciones/.test(said), `respuesta inesperada al pegar enlaces: ${said.slice(0, 120)}`);
     must(!/spotify|youtube/i.test(said), `la vista menciona a Spotify o YouTube: ${said.slice(0, 120)}`);
+    // Los de YouTube también: un video y una lista son dos enlaces (el servidor los canóniza igual).
+    await js(`const i = document.querySelector('#search'); i.value = arg; i.dispatchEvent(new Event('input', { bubbles: true }));`, 'https://youtu.be/dQw4w9WgXcQ?si=x https://www.youtube.com/playlist?list=PL1234567890abcdef');
+    await until(q('#view .dl-card, #view .empty'), 'la respuesta a los enlaces de YouTube');
+    const saidYt = await js(`return document.querySelector('#view').textContent`);
+    must(/no están activadas|Descargar 2 enlaces/.test(saidYt), `respuesta inesperada al pegar enlaces de YouTube: ${saidYt.slice(0, 120)}`);
     await click(mobile ? '#search-back' : '#search-clear');
     await until(`document.querySelector('#search').value === ''`, 'que se borre la búsqueda');
     if (mobile) { await js(`document.querySelector('#search').blur()`); must(!(await js(`return document.body.classList.contains('searching')`)), 'el modo de búsqueda no se cerró'); }
@@ -326,6 +331,7 @@ try {
       must(r.status === 200 && Array.isArray(r.data.items), `${u}: ${r.status} ${r.text}`);
     }
     must((await api('/api/spotdl', 'POST', { url: 'https://example.com/track/4uLU6hMCjMI75M1A2tKUQC' })).status === 400, 'aceptó un enlace que no sirve');
+    must((await api('/api/spotdl', 'POST', { url: 'https://www.youtube.com/shorts/dQw4w9WgXcQ' })).status === 400, 'aceptó un Short');
   });
 
   await step('dispositivos y jam: el panel abre y un código falso no entra', async () => {
