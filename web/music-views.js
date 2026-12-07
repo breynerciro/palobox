@@ -244,14 +244,15 @@ function downloadLinks(text) {
 
 // Búsquedas recientes: solo en este navegador y por usuario.
 const recentKey = () => `palobox.searches.${userName}`;
+const KEEP = 20; // se guardan las últimas 20; se ven 3 y el resto con «Ver más»
 function recentSearches() {
   try {
     const v = JSON.parse(localStorage.getItem(recentKey()));
-    return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 8) : [];
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, KEEP) : [];
   } catch { return []; }
 }
 function saveSearches(list) {
-  try { localStorage.setItem(recentKey(), JSON.stringify(list.slice(0, 8))); } catch {} // modo privado o cupo lleno: no se recuerdan
+  try { localStorage.setItem(recentKey(), JSON.stringify(list.slice(0, KEEP))); } catch {} // modo privado o cupo lleno: no se recuerdan
 }
 function remember(q) {
   if (q.length >= 2) saveSearches([q, ...recentSearches().filter((x) => fold(x) !== fold(q))]);
@@ -280,11 +281,24 @@ async function suggestView() {
     b.onclick = () => { remember(q); setQuery(q); };
     const x = el('button', { className: 'icon-btn' }, icon('x'));
     x.setAttribute('aria-label', `Quitar «${q}» de las búsquedas recientes`);
-    x.onclick = () => { saveSearches(recentSearches().filter((r) => r !== q)); render(); $('#search').focus(); };
+    x.onmousedown = (e) => e.preventDefault(); // no le quita el foco al campo: el teclado queda como estaba
+    // Se quita solo la fila, sin volver a pintar la vista; la siguiente sube sola (el CSS oculta de la 4.ª en adelante).
+    x.onclick = () => {
+      saveSearches(recentSearches().filter((r) => r !== q));
+      const ul = x.closest('ul');
+      x.parentNode.remove();
+      if (!ul.children.length) ul.parentNode.querySelectorAll('.recent-searches').forEach((n) => n.remove());
+      else ul.nextElementSibling.hidden = ul.children.length <= 3 || !ul.classList.contains('collapsed');
+    };
     return el('li', { className: 'row-wrap' }, b, x);
   };
+  const ul = el('ul', { className: 'list collapsed recent-searches' }, recents.map(recentRow));
+  const more = el('button', { className: 'icon-btn recent-searches recent-more', hidden: recents.length <= 3 }, icon('more'));
+  more.setAttribute('aria-label', 'Ver todas las búsquedas recientes');
+  more.onmousedown = (e) => e.preventDefault();
+  more.onclick = () => { ul.classList.remove('collapsed'); more.hidden = true; };
   return frag(
-    recents.length > 0 && frag(heading('Búsquedas recientes'), el('ul', { className: 'list' }, recents.map(recentRow))),
+    recents.length > 0 && frag(Object.assign(heading('Búsquedas recientes'), { className: 'section-title recent-searches' }), ul, more),
     browse.length ? frag(heading('Explora por artista', browse.length), el('div', { className: 'cards compact' }, browse.map((a) => card(item.artist(a), songs(a.tracks)))))
       : empty('search', 'Busca en tu música', 'Artistas, álbumes, canciones o tus playlists. Pega uno o varios enlaces para descargar lo que falta.'));
 }

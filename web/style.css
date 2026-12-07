@@ -809,3 +809,6 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 /* Sin tocar el control un rato (tv.js pone .idle) quedan solo la carátula y el título. */
 .tv #np :is(.icon-btn, #np-where, .np-times, .seek) { transition: opacity var(--med); }
 .tv #np.idle :is(.icon-btn, #np-where, .np-times, .seek) { opacity: 0; }
+.list.collapsed > li:nth-child(n+4) { display: none; } /* búsquedas recientes: solo las 3 últimas hasta tocar «Ver más» */
+.recent-more { display: flex; margin: 4px auto 0; color: var(--muted); }
+.recent-more[hidden] { display: none; }
