@@ -282,15 +282,30 @@ async function mseFeed(d = deck) {
 }
 // hop: cada WebM Opus empieza 7 ms antes de cero (retardo del códec), así que entre una pista y la siguiente queda
 // un hueco de milisegundos. Chrome lo salta solo; Safari se queda quieto ahí hasta que uno mueve el tiempo.
-function hop() {
+// stuck: el vigilante vio que el audio no avanza. Safari puede detenerse un instante antes del final de la pista
+// (todavía dentro de lo cargado) o dar las dos pistas por un solo rango: ahí también hay que mover el tiempo.
+function hop(stuck = false) {
   const b = audio.buffered, t = audio.currentTime;
   for (let k = 0; k < b.length; k++) {
-    if (t >= b.start(k) && t < b.end(k)) return;
+    if (t >= b.start(k) && t < b.end(k)) {
+      if (!stuck && audio.readyState >= 3) return; // suena normal
+      const left = b.end(k) - t;
+      if (left < 0.3 && k + 1 < b.length && b.start(k + 1) - b.end(k) < 0.5) audio.currentTime = b.start(k + 1);
+      else if (stuck && left > 1) audio.currentTime = t + 0.05; // hay audio por delante y no avanza: un empujón
+      return;
+    }
     if (b.start(k) > t && b.start(k) - t < 0.5) return void (audio.currentTime = b.start(k));
   }
 }
 // se acabó lo agregado antes de tiempo, o se trabó en un hueco: no hay timeupdate que lo pida
 audio.addEventListener('waiting', () => { if (deck?.mse) { hop(); mseFeed(); } });
+// Vigilante: «waiting» llega una sola vez y, trabado, no hay timeupdate ni trozos nuevos que reintenten el salto.
+let watched = -1;
+setInterval(() => {
+  if (!deck?.mse || deck.moving || audio.paused || audio.ended || audio.seeking) return void (watched = -1);
+  if (audio.currentTime === watched) { hop(true); mseFeed(); }
+  watched = audio.currentTime;
+}, 1000);
 
 // deckTick sigue al audio unido: cuando pasa solo a la pista siguiente, aquí solo hay que pintarla.
 function deckTick() {
