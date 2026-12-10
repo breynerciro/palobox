@@ -4,7 +4,7 @@ import { href, go, render, route } from './nav.js';
 import { api, userName } from './session.js';
 import * as offline from './offline.js';
 import { playAt, isShuffle, markPlaying } from './player.js';
-import { library, ensureLib, freshLib, liked, newPlaylist, cover, item, card, libRow, trackList, libItems, saveButton, downloadButton, offlineBox, downloadsCover, wipeDownloads } from './music.js';
+import { library, ensureLib, freshLib, liked, newPlaylist, cover, item, card, libRow, trackList, trackMenu, albumMenu, holdMenu, libItems, saveButton, downloadButton, offlineBox, downloadsCover, wipeDownloads } from './music.js';
 
 const OFFLINE = 'Sin conexión con el servidor.';
 const frag = (...kids) => { const f = document.createDocumentFragment(); f.append(...kids.flat().filter(Boolean)); return f; };
@@ -97,12 +97,23 @@ async function homeView() {
 // lead deja solo el artista principal: spotDL escribe a los invitados con barras («A/B/C»).
 const lead = (s) => String(s || '').split('/')[0];
 const single = (d) => { const n = new Map(d.albums.map((a) => [a.path, a.tracks])); return (t) => (n.get(t.albumPath) ?? 1) < 2; };
-// songCard: una canción que suena con un toque; list es la fila, para que siga con las demás.
-function songCard(t, list, sub = lead(t.artist)) {
-  const b = el('button', { className: 'card' }, cover(t.albumPath), el('p', { textContent: t.title }), el('p', { className: 'muted', textContent: sub }));
-  b.setAttribute('aria-label', `Reproducir ${joinText(t.title, lead(t.artist))}`);
-  b.onclick = () => playAt(list, list.indexOf(t));
+// songCard: una canción de un álbum suena con un toque (list es la fila, para que siga con las demás); un sencillo
+// (one) abre su página, como un álbum de una canción. Mantener presionada abre el menú de la canción.
+function songCard(t, list, one) {
+  const kids = [cover(t.albumPath), el('p', { textContent: t.title }), el('p', { className: 'muted', textContent: lead(t.artist) })];
+  const b = one ? el('a', { className: 'card', href: href('musica', `album/${t.albumPath}`) }, kids) : el('button', { className: 'card' }, kids);
+  if (!one) {
+    b.setAttribute('aria-label', `Reproducir ${joinText(t.title, lead(t.artist))}`);
+    b.onclick = () => playAt(list, list.indexOf(t));
+  }
+  holdMenu(b, () => trackMenu(b, t));
   return b;
+}
+// albumCard: la tarjeta de un álbum, con su menú al mantenerla presionada.
+function albumCard(a, sub) {
+  const c = card(item.album(a), sub);
+  holdMenu(c, () => albumMenu(c, a));
+  return c;
 }
 // shelves arma Inicio sin repetir: cada canción y cada álbum aparece una sola vez. Casi todo llega de playlists de
 // Spotify (una canción por álbum), así que las filas son de canciones; un álbum con varias se muestra como álbum.
@@ -117,7 +128,7 @@ function shelves(d, extra) {
   const songs = (text, ts, link) => {
     if (ts.length < 2) return null;
     mark(ts);
-    return frag(el('h2', { className: 'section-title' }, text, link), scroller(el('div', { className: 'shelf' }, ts.map((t) => songCard(t, ts)))));
+    return frag(el('h2', { className: 'section-title' }, text, link), scroller(el('div', { className: 'shelf' }, ts.map((t) => songCard(t, ts, isSingle(t))))));
   };
   // Agregado recientemente: las canciones nuevas; las de un álbum con varias se juntan en una tarjeta del álbum.
   const added = [];
@@ -136,7 +147,7 @@ function shelves(d, extra) {
     mark(addedSongs);
     const list = addedSongs.filter((t) => addedFresh.includes(t));
     out.push(frag(heading('Agregado recientemente'), scroller(el('div', { className: 'shelf' },
-      addedFresh.map((x) => (x.albumPath !== undefined ? songCard(x, list) : card(item.album(x), lead(x.artist))))))));
+      addedFresh.map((x) => (x.albumPath !== undefined ? songCard(x, list, true) : albumCard(x, lead(x.artist))))))));
   }
   const late = el('div', { style: 'display: contents' }); // sin caja propia: sus filas se acomodan como las demás
   out.push(late);
@@ -305,7 +316,7 @@ async function suggestView() {
 
 async function resultsView(q) {
   const { signal } = (searching = new AbortController());
-  const [found] = await Promise.all([getJSON(`/api/music/search?q=${encodeURIComponent(q)}`, { signal }), ensureLib().catch(() => {})]);
+  const [found, d] = await Promise.all([getJSON(`/api/music/search?q=${encodeURIComponent(q)}`, { signal }), ensureLib().catch(() => {})]);
   const { tracks, albums, artists, playlists } = found;
   const out = [];
   const starts = (x) => ` ${fold(x.name)}`.includes(` ${fold(q)}`);
@@ -315,9 +326,10 @@ async function resultsView(q) {
   let top = best && el('a', { className: 'top-result', href: best.href }, best.art(false), el('p', { textContent: best.name }), el('p', { className: 'muted', textContent: best.sub }));
   if (!best && tracks.length) {
     const t = tracks[0];
-    top = el('button', { className: 'top-result' }, cover(t.albumPath), el('p', { textContent: t.title }), el('p', { className: 'muted', textContent: joinText('Canción', t.artist) }));
-    top.setAttribute('aria-label', `Reproducir ${joinText(t.title, t.artist)}`);
-    top.onclick = () => playAt(tracks, 0);
+    // El resultado principal abre el álbum (o la página del sencillo); la canción suena desde la lista de al lado.
+    top = el('a', { className: 'top-result', href: href('musica', `album/${t.albumPath}`) }, cover(t.albumPath), el('p', { textContent: t.title }),
+      el('p', { className: 'muted', textContent: joinText(d && single(d)(t) ? 'Sencillo' : 'Canción', t.artist) }));
+    holdMenu(top, () => trackMenu(top, t));
   }
   if (top) {
     out.push(el('div', { className: 'search-top' },
@@ -325,7 +337,7 @@ async function resultsView(q) {
       tracks.length > 0 && el('section', {}, heading('Canciones'), trackList(tracks.slice(0, 5), { covers: true, sub: (t) => joinText(t.artist, t.album) }))));
   } else out.push(note('Aún no está en PaloBox. Pega aquí su enlace para descargarlo.', 'first'));
   out.push(shelf('Artistas', artists.map((a) => card(item.artist(a)))),
-    shelf('Álbumes', albums.filter((a) => a.tracks > 1).map((a) => card(item.album(a), joinText(a.artist, a.year)))), // los de una canción ya salen como canción
+    shelf('Álbumes', albums.filter((a) => a.tracks > 1).map((a) => albumCard(a, joinText(a.artist, a.year)))), // los de una canción ya salen como canción
     shelf('Tus playlists', playlists.map((p) => card(item.playlist(p)))));
   if (tracks.length > 5) out.push(heading('Más canciones'), trackList(tracks.slice(5), { covers: true, sub: (t) => joinText(t.artist, t.album) }));
   // Lo que se abre o reproduce desde aquí queda en las búsquedas recientes.
@@ -556,7 +568,7 @@ async function albumView(path) {
   const [al] = await Promise.all([getJSON(`/api/music/album?path=${encodeURIComponent(path)}`), ensureLib().catch(() => {})]);
   if (!al) return gone('Este álbum ya no está');
   return page({
-    label: 'Álbum', title: al.name, art: cover(al.path), tracks: al.tracks, actions: [saveButton('album', al), downloadButton(al.tracks)],
+    label: al.tracks.length === 1 ? 'Sencillo' : 'Álbum', title: al.name, art: cover(al.path), tracks: al.tracks, actions: [saveButton('album', al), downloadButton(al.tracks)],
     meta: [al.artistPath && el('a', { href: href('musica', `artista/${al.artistPath}`), textContent: al.artist }), al.year || null, songs(al.tracks.length), total(al.tracks)],
     body: trackList(al.tracks),
   });
@@ -569,11 +581,7 @@ async function artistView(path) {
     label: 'Artista', title: ar.name, art: cover(ar.path, { round: true, glyph: 'user' }), tracks: ar.tracks, actions: [saveButton('artist', ar)],
     meta: [plural(ar.albums.length, 'álbum', 'álbumes'), songs(ar.tracks.length)],
     body: frag(heading('Populares'), trackList(ar.popular, { covers: true, sub: (t) => t.album }),
-      heading('Discografía'), el('div', { className: 'cards' }, ar.albums.map((a) => {
-        // Un álbum de una sola canción es un sencillo: suena con un toque en vez de abrir una página con una fila.
-        const t = a.tracks === 1 && ar.tracks.find((x) => x.albumPath === a.path);
-        return t ? songCard(t, ar.tracks, joinText(a.year || null, 'Sencillo')) : card(item.album(a), joinText(a.year || null, songs(a.tracks)));
-      }))),
+      heading('Discografía'), el('div', { className: 'cards' }, ar.albums.map((a) => albumCard(a, joinText(a.year || null, a.tracks === 1 ? 'Sencillo' : songs(a.tracks)))))),
   });
 }
 

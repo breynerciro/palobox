@@ -159,6 +159,8 @@ input:not([type=range]):focus { border-color: var(--accent); outline: none; box-
 /* ---- Tarjetas (artistas y álbumes) ---- */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 12px; padding: 0 var(--gutter); }
 .cards.artists { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+/* Mantener presionado abre el menú propio (holdMenu): sin la vista previa de Safari, sin arrastrar el enlace ni seleccionar el texto. */
+.card, .quick-tile, .top-result, .card img, .quick-tile img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
 /* align-self: sin él la fila estira la tarjeta y un <button> centra su contenido: la carátula baja con nombres cortos. */
 .card { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; text-decoration: none; display: block; align-self: start; }
 .card p { font-weight: 600; font-size: .95rem; margin-top: 8px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

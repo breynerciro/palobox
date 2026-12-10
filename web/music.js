@@ -143,7 +143,7 @@ export async function pickPlaylist(anchor, t) {
 }
 
 // Menú de una pista; extra son las acciones propias de la vista (p. ej. quitar de la playlist).
-function trackMenu(anchor, t, extra = []) {
+export function trackMenu(anchor, t, extra = []) {
   const here = route().path;
   menu(anchor, `Acciones de ${t.title}`, [
     { icon: 'skip', label: 'Reproducir a continuación', run: () => playNext(t) },
@@ -157,6 +157,42 @@ function trackMenu(anchor, t, extra = []) {
       && { icon: 'trash', label: 'Quitar de las descargas', danger: true, run: async () => { await offline.remove([t.path]); purge(); toast(`«${t.title}» ya no está en este celular.`, { kind: 'ok' }); render(); } },
     canDownload() && !offline.has(t.path) && { icon: 'download', label: 'Descargar', run: () => fetchOffline([t]) },
   ]);
+}
+
+// albumMenu: el menú de la tarjeta de un álbum; pide sus pistas al abrirlo. Un sencillo ofrece lo mismo que su canción.
+export async function albumMenu(anchor, a) {
+  const al = await api(`/api/music/album?path=${encodeURIComponent(a.path)}`).then((r) => r.ok && r.json()).catch(() => null);
+  if (!al?.tracks?.length) return toast(OFFLINE, { kind: 'warn' });
+  if (al.tracks.length === 1) return trackMenu(anchor, al.tracks[0]);
+  menu(anchor, `Acciones de ${al.name}`, [
+    { icon: 'play', label: 'Reproducir', run: () => playAt(al.tracks, 0) },
+    { icon: 'queue', label: 'Agregar a la cola', run: () => al.tracks.forEach(enqueue) },
+    { icon: 'disc', label: 'Ir al álbum', run: () => go('musica', `album/${al.path}`) },
+    al.artistPath && { icon: 'user', label: 'Ir al artista', run: () => go('musica', `artista/${al.artistPath}`) },
+  ]);
+}
+
+// holdMenu: mantener presionado (o clic derecho) abre el menú propio en vez del del navegador.
+// Con temporizador y no solo contextmenu: Safari del iPhone no lanza ese evento.
+export function holdMenu(node, open) {
+  let timer, at = null, last = 0;
+  const fire = () => { if (performance.now() - last > 1000) { last = performance.now(); open(); } }; // Android lanza los dos: una sola vez
+  const stop = () => clearTimeout(timer);
+  node.oncontextmenu = (e) => { e.preventDefault(); fire(); };
+  node.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    at = e;
+    stop();
+    timer = setTimeout(() => {
+      // El click de soltar el dedo no abre la tarjeta ni cierra el menú recién abierto; el siguiente toque ya cuenta.
+      const swallow = (c) => { c.preventDefault(); c.stopPropagation(); };
+      addEventListener('click', swallow, { capture: true, once: true });
+      addEventListener('pointerdown', () => removeEventListener('click', swallow, true), { capture: true, once: true });
+      fire();
+    }, 500);
+  });
+  node.addEventListener('pointermove', (e) => { if (at && Math.hypot(e.clientX - at.clientX, e.clientY - at.clientY) > 10) stop(); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) node.addEventListener(ev, stop);
 }
 
 // Descargas para escuchar sin conexión (offline.js). Solo con conexión y en cuentas que pueden descargar.
@@ -365,7 +401,7 @@ export function trackList(tracks, { covers = false, sub = (t) => t.artist, extra
     more.setAttribute('aria-haspopup', 'menu');
     more.onclick = () => trackMenu(more, t, extra?.(t, i));
     const li = el('li', { className: 'row-wrap' }, b, likeButton(t), el('span', { className: 'dur muted', textContent: t.dur ? clock(t.dur) : '' }), more);
-    li.oncontextmenu = (e) => { e.preventDefault(); more.click(); }; // mantener presionada una canción abre su menú
+    holdMenu(li, () => more.click()); // mantener presionada una canción abre su menú
     if (onMove) {
       li.draggable = true;
       li.ondragstart = (e) => e.dataTransfer.setData('text/plain', i);
