@@ -285,7 +285,7 @@ body .chip.find, body.music .chip.find { cursor: text; font-size: 1rem; font-wei
 .panel::backdrop { background: rgb(0 0 0 / .5); }
 .panel-head { display: flex; align-items: center; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 8px) 8px 0 var(--gutter); }
 .panel-head h2 { font-size: 1.15rem; }
-#queue-body, #jam-body, #lyrics-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(var(--safe-b) + 16px); }
+#queue-body, #jam-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(var(--safe-b) + 16px); }
 /* translateZ: en Safari de iOS, una lista con esquinas redondeadas y overflow oculto dentro de un panel con scroll deja filas en blanco al desplazarse */
 #queue-body .list, #jam-body .list { background: var(--surface-2); transform: translateZ(0); }
 
@@ -373,10 +373,11 @@ body.has-player.paused:not(.music) #view { padding-bottom: calc(var(--tabs-h) + 
 #player-cover { z-index: 1; }
 
 /* ---- Reproductor a pantalla completa ---- */
-#np { border: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; color: var(--text);
-  padding: calc(env(safe-area-inset-top) + 8px) 24px calc(var(--safe-b) + 28px);
+#np { border: 0; margin: 0; padding: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; color: var(--text);
   background: linear-gradient(180deg, color-mix(in srgb, var(--amb) 85%, var(--bg)), var(--bg) 90%); }
-#np[open] { display: flex; flex-direction: column; gap: 18px; }
+/* El reproductor llena la pantalla; debajo queda la tarjeta de la letra (se llega deslizando hacia arriba). */
+#np[open] { display: block; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.np-main { display: flex; flex-direction: column; gap: 18px; min-height: 100dvh; padding: calc(env(safe-area-inset-top) + 8px) 24px calc(var(--safe-b) + 28px); }
 #np { touch-action: none; } /* el gesto de deslizar hacia abajo es de la app, no del navegador */
 .np-bar { display: flex; align-items: center; justify-content: space-between; margin: 0 -12px; font-size: .85rem; font-weight: 600; }
 .np-cover { width: min(100%, 44dvh); margin: auto; box-shadow: 0 24px 60px -20px color-mix(in srgb, var(--amb) 50%, #000); }
@@ -412,7 +413,7 @@ body.has-player.paused:not(.music) #view { padding-bottom: calc(var(--tabs-h) + 
   .player-seek { position: static; display: flex; align-items: center; gap: 8px; width: 100%; max-width: 620px; font-size: .75rem; font-variant-numeric: tabular-nums; }
   .player-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
   #volume { width: 110px; }
-  #np > :not(.np-cover) { width: min(100%, 520px); margin-inline: auto; }
+  .np-main > :not(.np-cover) { width: min(100%, 520px); margin-inline: auto; }
 
   body.music .side { display: flex; }
   .side { position: fixed; inset: 0 auto 0 0; z-index: 5; width: var(--side-w); flex-direction: column; gap: 2px; padding: 12px 8px 8px;
@@ -576,19 +577,47 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
   /* Las hojas y la pantalla completa suben desde abajo al abrir, en vez de aparecer de golpe. */
   #queue[open], #np[open] { animation: rise var(--med) var(--ease); }
   #queue.full { height: 100dvh; border-radius: 0; }
-  #lyrics { width: 100vw; } /* la letra se lee a todo lo ancho, como el reproductor */
   #queue .panel-head { position: relative; padding-top: 20px; touch-action: none; }
   #queue.full .panel-head { padding-top: calc(env(safe-area-inset-top) + 20px); }
   .sheet-grip { display: block; position: absolute; top: 8px; left: 50%; translate: -50% 0; width: 36px; height: 4px; border-radius: 999px; background: var(--line); }
   #queue.full .sheet-grip { top: calc(env(safe-area-inset-top) + 8px); }
 }
 @keyframes rise { from { transform: translateY(100%); } }
-/* Letra: versos grandes; con letra sincronizada los demás se atenúan y el que suena queda en blanco. */
-#lyrics-body { padding: 12px var(--gutter) calc(var(--safe-b) + 40vh); }
-#lyrics-body p { margin: 0 0 14px; font-size: 1.3rem; font-weight: 700; line-height: 1.35; }
-#lyrics-body p.muted { font-size: .95rem; font-weight: 400; }
-#lyrics-body.synced p { color: var(--muted); transition: color var(--fast); }
-#lyrics-body.synced p.on { color: var(--text); }
+/* ---- Letra ----
+   Tarjeta bajo el reproductor y pantalla completa, del color de la carátula (--lyr). Con letra sincronizada lo ya
+   cantado y el verso que suena van en blanco y lo que viene en oscuro; sin sincronizar, todo en blanco. */
+:root { --lyr: color-mix(in oklab, var(--amb), white 20%); }
+/* Donde se puede, el mismo tono de la carátula pero vivo y medio claro, como la tarjeta de Spotify. */
+@supports (color: hsl(from red h s l)) { :root { --lyr: hsl(from var(--amb) h calc(min(s * 1.15, 75)) 44%); } }
+.np-lyrics { width: calc(100% - 48px); max-width: 520px; margin: 0 auto calc(var(--safe-b) + 24px); border-radius: 14px; background: var(--lyr); overflow: hidden; cursor: pointer;
+  box-shadow: 0 12px 40px -16px rgb(0 0 0 / .6); }
+.lyr-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 0 18px; }
+.lyr-head h2 { font-size: 1rem; font-weight: 700; }
+.lyr-head .icon-btn { background: rgb(0 0 0 / .22); color: #fff; }
+.lyr-lines p, .lyr-lines button { display: block; width: 100%; margin: 0; padding: 0 0 14px; border: 0; background: none; text-align: left;
+  font: inherit; font-size: 1.45rem; font-weight: 800; line-height: 1.25; letter-spacing: -.01em; color: #fff; overflow-wrap: anywhere; }
+.lyr-lines.synced :is(p, button) { color: rgb(0 0 0 / .82); transition: color .25s; }
+.lyr-lines.synced .sung { color: #fff; }
+.lyr-lines .lyr-note { font-size: .9rem; font-weight: 500; color: rgb(255 255 255 / .8); }
+#np-lyrics-body { height: 320px; overflow: hidden; padding: 12px 18px 0; mask-image: linear-gradient(transparent, #000 12%, #000 80%, transparent); }
+#lyrics { border: 0; margin: 0; padding: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; color: #fff; background: var(--lyr); }
+#lyrics[open] { display: flex; flex-direction: column; }
+.lyr-bar { display: flex; align-items: center; gap: 4px; padding: calc(env(safe-area-inset-top) + 8px) 18px 4px 6px; }
+.lyr-bar .icon-btn { color: #fff; }
+.lyr-who { min-width: 0; text-align: center; flex: 1; margin-right: 44px; }
+.lyr-who p:first-child { font-weight: 700; }
+.lyr-who p + p { font-size: .85rem; color: rgb(255 255 255 / .8); }
+#lyrics-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 24px 24px 45vh; scrollbar-width: none; }
+#lyrics-body :is(p, button) { font-size: 1.75rem; padding-bottom: 18px; }
+#lyrics-body button { cursor: pointer; }
+.lyr-foot { display: flex; align-items: center; justify-content: space-between; padding: 10px 24px calc(var(--safe-b) + 16px);
+  font-size: .8rem; font-variant-numeric: tabular-nums; color: rgb(255 255 255 / .85); background: linear-gradient(transparent, rgb(0 0 0 / .15)); }
+.lyr-foot .play-big { width: 56px; min-height: 56px; background: #fff; color: #111; }
+@media (min-width: 900px) {
+  #lyrics-body, .lyr-bar { width: min(100%, 760px); margin-inline: auto; }
+  #lyrics-body :is(p, button) { font-size: 2.25rem; }
+}
+@media (prefers-reduced-motion: reduce) { .lyr-lines.synced :is(p, button) { transition: none; } }
 @media (prefers-reduced-motion: reduce) { #queue { transition: none; } }
 
 /* Avatar con la inicial y menú de la cuenta (panel desde la izquierda). El botón de la barra solo sale en el celular, en Música. */
@@ -721,8 +750,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
   body.music.offline .tabs { --tabs-b: 0px; }
 
   /* Reproductor a pantalla completa. */
-  #np { padding-left: 24px; padding-right: 24px; }
-  #np[open] { gap: 16px; }
+  .np-main { padding-left: 24px; padding-right: 24px; gap: 16px; }
   .np-bar { min-height: 44px; font-size: .75rem; font-weight: 700; }
   .np-bar #np-where { color: var(--text); }
   .np-text p:first-child { font-size: 1.375rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -793,6 +821,8 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .tv #np::before { content: ""; position: absolute; inset: -48px; z-index: -1; background: var(--np-art, none) center / cover; filter: blur(40px) brightness(.35) saturate(1.3); }
 .tv #np[open] { display: grid; grid-template-columns: repeat(4, 56px) 1fr repeat(3, auto); grid-template-rows: auto 1fr auto auto; gap: 16px 12px; align-items: center; }
 .tv #np > * { width: auto; margin: 0; }
+.tv .np-main { display: contents; }
+.tv .np-lyrics { display: none; }
 .tv :is(.np-bar, .np-controls, .np-foot) { display: contents; }
 .tv #np-close { display: none; }
 .tv #np-where { grid-area: 1 / 1 / 2 / -1; align-self: start; justify-self: start; font-size: .95rem; font-weight: 600; }
@@ -800,7 +830,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .tv .np-head { grid-area: 2 / 4 / 3 / -1; align-self: end; gap: 24px; padding-left: 8px; }
 .tv .np-text p:first-child { font-size: 2.5rem; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .tv #np-sub { margin-top: 8px; font-size: 1.25rem; font-weight: 600; color: var(--text); }
-.tv #np > div:has(> #np-seek) { grid-area: 3 / 2 / 4 / -1; margin-left: 20px; }
+.tv #np div:has(> #np-seek) { grid-area: 3 / 2 / 4 / -1; margin-left: 20px; }
 .tv .np-times { font-size: .9rem; }
 .tv #np .icon-btn { width: 56px; min-height: 56px; background: rgb(255 255 255 / .1); }
 .tv #np .icon-btn svg { width: 24px; height: 24px; }

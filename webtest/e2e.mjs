@@ -466,12 +466,32 @@ try {
     must((await api('/api/music/lyrics?path=no/existe.mp3')).status === 404, 'letra de una canción que no existe');
     // Una canción muy conocida, para ver una sincronizada de verdad en el panel.
     const famous = (await api('/api/music/search?q=' + encodeURIComponent('A Dios le pido'))).data.tracks[0] || seed;
-    await js(`const m = await import('/lyrics.js'); m.openLyrics(arg);`, famous);
-    await until(`${q('#lyrics')}.open && !${q('#lyrics-body')}.textContent.includes('Buscando')`, 'la letra en el panel', 20000);
-    const state = await js(`const b = document.querySelector('#lyrics-body'); return { synced: b.classList.contains('synced'), lines: b.children.length, text: b.textContent.slice(0, 60) }`);
+    // Como en Spotify: con la canción sonando, la tarjeta de la letra sale bajo el reproductor y avanza con la canción.
+    await js(`const p = await import('/player.js'); p.playAt([arg], 0);`, famous);
+    await until(`${q('#np-title')}.textContent === ${JSON.stringify(famous.title)}`, 'la canción en el reproductor');
+    await js(`document.querySelector('#np').showModal()`);
+    await until(`!${q('#np-lyrics')}.hidden && ${q('#np-lyrics-body')}.children.length > 3`, 'la tarjeta de la letra', 20000);
+    const synced = await js(`return document.querySelector('#np-lyrics-body').classList.contains('synced')`);
+    if (synced) {
+      const at = (await api('/api/music/lyrics?path=' + encodeURIComponent(famous.path))).data.synced.match(/\[(\d+):(\d+)/);
+      await js(`const p = await import('/player.js'); p.seekTo(arg + 1);`, +at[1] * 60 + +at[2]);
+      await until(`document.querySelector('#np-lyrics-body .sung')`, 'que el verso que suena se marque', 20000);
+    }
+    await js(`const np = document.querySelector('#np'), c = document.querySelector('#np-lyrics'); np.scrollTo({ top: c.offsetTop + c.offsetHeight + 24 - np.clientHeight })`);
+    await sleep(800);
+    await shot('letra-tarjeta');
+    await click('#np-lyrics');
+    await until(`${q('#lyrics')}.open && ${q('#lyrics-body')}.children.length > 3`, 'la letra en pantalla completa');
+    await sleep(800);
     await shot('letra');
-    await js(`document.querySelector('#lyrics-close').click()`);
-    return `«${seed.title}»: ${first.data.synced ? 'sincronizada' : first.data.plain ? 'texto' : 'sin letra'} (${ms1} ms, luego ${ms2} ms); «${famous.title}»: ${state.synced ? 'sincronizada' : 'no sincronizada'}, ${state.lines} líneas`;
+    const state = await js(`const b = document.querySelector('#lyrics-body'); return { synced: b.classList.contains('synced'), lines: b.children.length, sung: b.querySelectorAll('.sung').length }`);
+    if (state.synced) { // tocar un verso salta a ese punto
+      const before = state.sung;
+      await js(`document.querySelectorAll('#lyrics-body button')[Math.min(15, document.querySelectorAll('#lyrics-body button').length - 1)].click()`);
+      await until(`document.querySelectorAll('#lyrics-body .sung').length > ${before + 3}`, 'que tocar un verso salte a él', 15000);
+    }
+    await js(`document.querySelector('#lyrics-close').click(); document.querySelector('#np').close(); const p = await import('/player.js'); if (p.playing()) p.toggle();`);
+    return `«${seed.title}»: ${first.data.synced ? 'sincronizada' : first.data.plain ? 'texto' : 'sin letra'} (${ms1} ms, luego ${ms2} ms); «${famous.title}»: ${state.synced ? 'sincronizada, avanza y salta al tocar' : 'no sincronizada'}, ${state.lines} líneas`;
   });
 
   await step('borrar la playlist compartida', async () => {

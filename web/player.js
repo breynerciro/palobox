@@ -9,7 +9,7 @@ import * as offline from './offline.js';
 // Los paneles (cola, dispositivos y jam) y los gestos viven aparte; leen el estado con state() y cambian la
 // reproducción con las acciones que se exportan aquí.
 import { paintQueue, openQueue } from './player-queue.js';
-import { openLyrics, lyricsTick } from './lyrics.js';
+import { openLyrics, lyricsTick, lyricsSource } from './lyrics.js';
 import { paintJam } from './player-jam.js';
 import './player-gestures.js';
 export { joinJam } from './player-jam.js';
@@ -498,6 +498,7 @@ function prev() {
 }
 
 export const isShuffle = () => shuffle;
+lyricsSource(() => queue[pos]);
 function setShuffle(on) {
   shuffle = on;
   if (pos >= 0) {
@@ -687,7 +688,7 @@ function setVolume(v) {
 }
 $('#volume').oninput = (e) => { setVolume(e.target.value / 100); save(); };
 
-function seekTo(at) {
+export function seekTo(at) {
   if (deck) {
     const to = deck.starts[pos] + Math.max(0, at);
     if (deck.mse && !mseHas(to)) return void deckOpen(Math.max(0, at), !audio.paused, true); // ya se soltó de memoria: se rearma ahí

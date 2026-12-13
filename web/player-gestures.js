@@ -85,7 +85,7 @@ np.addEventListener('pointermove', (e) => {
     np.setPointerCapture(e.pointerId);
   }
   if (npDrag.mode === 'x') slideTo(npArt, `translateX(${canGo(-Math.sign(dx)) ? dx : dx / 4}px)`, 1 - Math.min(Math.abs(dx) / np.offsetWidth, 0.6));
-  else if (npDrag.mode === 'y') slideTo(np, `translateY(${Math.max(0, dy)}px)`, '');
+  else if (npDrag.mode === 'y' && np.scrollTop < 4) slideTo(np, `translateY(${Math.max(0, dy)}px)`, ''); // bajada hasta la letra, primero sube
 });
 async function npEnd(e) {
   if (npDrag?.id !== e.pointerId) return;
@@ -98,7 +98,14 @@ async function npEnd(e) {
   const up = e.type === 'pointerup';
   const far = (d, size) => d > size / 4 || (d > 40 && d / (e.timeStamp - t) > 0.5); // un cuarto del tamaño, o un gesto rápido corto
   if (mode === 'x' && up && canGo(-Math.sign(dx)) && far(Math.abs(dx), np.offsetWidth)) return swipeTo(-Math.sign(dx), npArt);
-  if (mode === 'up' && up && dy < -60) return openQueue();
+  const card = $('#np-lyrics');
+  const smooth = reduce.matches ? 'auto' : 'smooth';
+  if (mode === 'up' && up && dy < -60) {
+    // Hacia arriba asoma la tarjeta de la letra, con los controles aún a la vista (como en Spotify); sin letra, la cola.
+    if (card.hidden || np.scrollTop > 4) return openQueue();
+    return np.scrollTo({ top: card.offsetTop + card.offsetHeight + 24 - np.clientHeight, behavior: smooth });
+  }
+  if (mode === 'y' && up && np.scrollTop > 4) return np.scrollTo({ top: 0, behavior: smooth });
   if (mode === 'y' && up && far(dy, np.offsetHeight)) {
     const ms = reduce.matches ? 0 : 200;
     slideTo(np, 'translateY(100%)', '', ms);
