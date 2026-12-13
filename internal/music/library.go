@@ -42,6 +42,8 @@ type Library struct {
 	snapshot atomic.Pointer[snapshot] // lo del índice que no depende del usuario (snapshot.go)
 	snapMu   sync.Mutex               // una construcción de la instantánea a la vez
 
+	LyricsURL string // de dónde salen las letras; vacío = https://lrclib.net (lyrics.go)
+
 	taste   atomic.Pointer[taste] // afinidad entre artistas y gustos, para las sugerencias (recommend.go)
 	tasteMu sync.Mutex            // un recálculo a la vez
 

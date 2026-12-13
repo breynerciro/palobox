@@ -179,8 +179,9 @@ func TestMeGustaEHistorial(t *testing.T) {
 	if _, m, raw = ana.do("GET", fmt.Sprintf("/api/music/playlists/%v", sp["id"]), nil); titles(m["tracks"]) != "suelta|Amor de San Juan|Cai" {
 		t.Fatalf("canciones de la playlist de Spotify: %s", raw)
 	}
-	if _, m, raw = luis.do("GET", "/api/music?catalog=1", nil); strings.Contains(string(raw), "De Spotify") {
-		t.Fatalf("la playlist es solo de quien la pidió: %s", raw)
+	// A otra cuenta no le aparece en su biblioteca: se le ofrece en Inicio, por si la quiere guardar.
+	if _, m, raw = luis.do("GET", "/api/music?catalog=1", nil); len(m["playlists"].([]any)) != 0 || len(m["shared"].([]any)) != 1 {
+		t.Fatalf("la playlist de ana, para luis: %s", raw)
 	}
 
 	// Historial: alimenta lo más escuchado, lo reciente y los populares del artista, por usuario.
@@ -211,6 +212,17 @@ func TestMeGustaEHistorial(t *testing.T) {
 	}
 	if _, m, _ = luis.do("GET", "/api/music", nil); len(m["top"].([]any)) != 0 {
 		t.Fatalf("el historial de ana no es de luis: %v", m["top"])
+	}
+	// Resumen del año: sale del mismo historial, por usuario. Los mixes responden aunque la biblioteca no dé para armar uno.
+	if _, m, raw = ana.do("GET", "/api/music/summary", nil); m["plays"] != float64(3) || titles(m["topTracks"]) != "Amor de San Juan|suelta" ||
+		len(m["topArtists"].([]any)) != 1 || m["topArtists"].([]any)[0].(map[string]any)["plays"] != float64(2) {
+		t.Fatalf("resumen del año: %s", raw)
+	}
+	if _, m, raw = luis.do("GET", "/api/music/summary", nil); m["plays"] != float64(0) {
+		t.Fatalf("el resumen de ana no es de luis: %s", raw)
+	}
+	if code, _, raw := ana.do("GET", "/api/music/mixes", nil); code != 200 || strings.TrimSpace(string(raw)) != "[]" {
+		t.Fatalf("mixes: %d %s", code, raw)
 	}
 }
 
@@ -280,20 +292,94 @@ func TestPlaylists(t *testing.T) {
 	}
 	order("A Dios le pido|Cai")
 
-	// Aislamiento: para otro usuario la playlist no existe.
+	// Pública (así nace): otra cuenta la encuentra, la oye y la guarda en Tu biblioteca, pero no la cambia.
+	id := strings.TrimPrefix(pl, "/api/music/playlists/")
+	saved := "/api/music/saved?kind=playlist&path=" + id
 	if _, m, _ := luis.do("GET", "/api/music", nil); len(m["playlists"].([]any)) != 0 {
-		t.Fatalf("luis no debe ver playlists de ana: %v", m["playlists"])
+		t.Fatalf("sin guardarla no sale en la biblioteca de luis: %v", m["playlists"])
+	}
+	if _, m, raw := luis.do("GET", "/api/music/search?q=carre", nil); len(m["playlists"].([]any)) != 1 || m["playlists"].([]any)[0].(map[string]any)["owner"] != "ana" {
+		t.Fatalf("luis debe encontrar la playlist pública de ana: %s", raw)
+	}
+	if code, m, raw := luis.do("GET", pl, nil); code != 200 || m["mine"] != false || m["owner"] != "ana" || len(m["tracks"].([]any)) != 2 {
+		t.Fatalf("luis debe poder abrirla: %d %s", code, raw)
+	}
+	if code, _, _ := ana.do("PUT", saved, nil); code != 404 {
+		t.Fatalf("la propia no se guarda: %d", code)
+	}
+	if code, _, _ := luis.do("PUT", saved, nil); code != 200 {
+		t.Fatalf("guardar la playlist de ana: %d", code)
+	}
+	if _, m, raw := luis.do("GET", "/api/music", nil); len(m["playlists"].([]any)) != 1 || m["playlists"].([]any)[0].(map[string]any)["mine"] != false {
+		t.Fatalf("guardada, sale en la biblioteca de luis como ajena: %s", raw)
+	}
+	if _, m, _ := luis.do("GET", pl, nil); m["saved"] == float64(0) {
+		t.Fatal("la playlist debe decir que luis la guardó")
+	}
+	// Privada: para los demás deja de existir, incluso para quien la guardó.
+	if code, _, _ := ana.do("PATCH", pl, []byte(`{"public":false}`)); code != 200 {
+		t.Fatalf("volverla privada: %d", code)
+	}
+	if code, _, _ := luis.do("PUT", saved, nil); code != 404 {
+		t.Fatalf("una privada no se guarda: %d", code)
+	}
+	if _, m, _ := luis.do("GET", "/api/music", nil); len(m["playlists"].([]any)) != 0 {
+		t.Fatalf("luis no debe ver la playlist privada de ana: %v", m["playlists"])
 	}
 	if _, m, _ := luis.do("GET", "/api/music/search?q=carre", nil); len(m["playlists"].([]any)) != 0 {
-		t.Fatal("luis no debe encontrar playlists de ana")
+		t.Fatal("luis no debe encontrar la playlist privada de ana")
 	}
-	for _, req := range [][3]string{
-		{"GET", pl, ""}, {"PATCH", pl, `{"name":"robada"}`}, {"DELETE", pl, ""},
-		{"POST", pl + "/tracks", `{"path":"` + b + `"}`}, {"DELETE", pl + "/tracks?path=suelta.mp3", ""},
-		{"PUT", pl + "/order", `{"paths":[]}`}, {"GET", "/api/music/playlists/abc", ""}, {"GET", "/api/music/playlists/999", ""},
-	} {
-		if code, _, _ := luis.do(req[0], req[1], []byte(req[2])); code != 404 {
-			t.Fatalf("%s %s de otro usuario debe dar 404, dio %d", req[0], req[1], code)
+	if _, m, _ := ana.do("GET", "/api/music/search?q=carre", nil); len(m["playlists"].([]any)) != 1 {
+		t.Fatal("ana sí encuentra su playlist privada")
+	}
+	// Colaborativa y pública: luis le agrega, quita y reordena canciones, pero no la renombra ni la borra.
+	ana.do("PATCH", pl, []byte(`{"public":true,"collab":true,"descr":" Para viajar "}`))
+	if code, m, raw := luis.do("POST", pl+"/tracks", mustJSON(map[string]any{"paths": []string{"Juanes/Un día normal/A Dios le pido.mp3", "Niña Pastori/Joyas/1. Amor de San Juan.flac", "no-existe.mp3"}})); code != 200 || m["count"] != float64(1) {
+		t.Fatalf("luis agrega varias a la colaborativa (entra solo la nueva): %d %s", code, raw)
+	}
+	if code, _, _ := luis.do("DELETE", pl+"/tracks?path=Ni%C3%B1a%20Pastori/Joyas/1.%20Amor%20de%20San%20Juan.flac", nil); code != 200 {
+		t.Fatalf("luis quita de la colaborativa: %d", code)
+	}
+	if code, _, _ := luis.do("PATCH", pl, []byte(`{"name":"robada"}`)); code != 404 {
+		t.Fatalf("el nombre de la colaborativa es de ana: %d", code)
+	}
+	if _, m, raw := luis.do("GET", pl, nil); m["collab"] != true || m["descr"] != "Para viajar" || len(m["tracks"].([]any)) != 2 {
+		t.Fatalf("colaborativa: %s", raw)
+	}
+	// Carpetas y fijados son de cada quien: luis guarda la de ana en una carpeta suya y la fija.
+	if code, _, _ := luis.do("PUT", pl+"/folder", []byte(`{"folder":" Viajes "}`)); code != 200 {
+		t.Fatalf("carpeta: %d", code)
+	}
+	luis.do("PUT", "/api/music/saved?kind=pin&path=playlist/"+id, nil)
+	if _, m, raw := luis.do("GET", "/api/music", nil); m["playlists"].([]any)[0].(map[string]any)["folder"] != "Viajes" || m["pins"].(map[string]any)["playlist/"+id] == nil {
+		t.Fatalf("carpeta y fijado de luis: %s", raw)
+	}
+	if _, m, raw := ana.do("GET", "/api/music", nil); m["playlists"].([]any)[0].(map[string]any)["folder"] != "" || len(m["pins"].(map[string]any)) != 0 {
+		t.Fatalf("la carpeta de luis no es de ana: %s", raw)
+	}
+	luis.do("PUT", pl+"/folder", []byte(`{"folder":""}`))
+	// Carátula propia: lo que no es una imagen no entra (ni le quita la que ya tenía; eso lo prueba e2e con vips).
+	if code, _, _ := ana.do("PUT", pl+"/cover", []byte("no soy una imagen")); code != 400 {
+		t.Fatalf("carátula inválida: %d", code)
+	}
+	if code, _, _ := luis.do("GET", pl+"/cover", nil); code != 404 {
+		t.Fatalf("sin carátula propia: %d", code)
+	}
+
+	// Privada o pública, solo ana la cambia.
+	for _, public := range []string{"false", "true"} {
+		ana.do("PATCH", pl, []byte(`{"public":`+public+`,"collab":false}`))
+		for _, req := range [][3]string{
+			{"PATCH", pl, `{"name":"robada"}`}, {"DELETE", pl, ""}, {"PATCH", pl, `{"public":false}`}, {"PUT", pl + "/cover", "x"}, {"DELETE", pl + "/cover", ""},
+			{"POST", pl + "/tracks", `{"path":"` + b + `"}`}, {"DELETE", pl + "/tracks?path=suelta.mp3", ""},
+			{"PUT", pl + "/order", `{"paths":[]}`}, {"GET", "/api/music/playlists/abc", ""}, {"GET", "/api/music/playlists/999", ""},
+		} {
+			if code, _, _ := luis.do(req[0], req[1], []byte(req[2])); code != 404 {
+				t.Fatalf("%s %s de otro usuario debe dar 404, dio %d", req[0], req[1], code)
+			}
+		}
+		if code, _, _ := luis.do("GET", pl, nil); (code == 200) != (public == "true") {
+			t.Fatalf("abrir la playlist de ana con public=%s: %d", public, code)
 		}
 	}
 	if _, m, _ := ana.do("GET", pl, nil); m["name"] != "Carretera" || len(m["tracks"].([]any)) != 2 {
@@ -305,6 +391,13 @@ func TestPlaylists(t *testing.T) {
 	}
 	if code, _, _ := ana.do("GET", pl, nil); code != 404 {
 		t.Fatalf("la playlist borrada debe dar 404, dio %d", code)
+	}
+	// Borrada, no le queda guardada a nadie: la próxima playlist hereda su número.
+	if _, m, _ := ana.do("POST", "/api/music/playlists", []byte(`{"name":"Otra"}`)); fmt.Sprint(m["id"]) != id {
+		t.Skipf("el id no se reutilizó: %v", m["id"])
+	}
+	if _, m, _ := luis.do("GET", "/api/music", nil); len(m["playlists"].([]any)) != 0 {
+		t.Fatalf("luis heredó una playlist que no guardó: %v", m["playlists"])
 	}
 }
 

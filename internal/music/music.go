@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -163,7 +164,7 @@ func (l *Library) Lib(w http.ResponseWriter, r *http.Request, u httpx.User) erro
 	if err != nil {
 		return err
 	}
-	pls, err := l.playlists(u)
+	pls, err := l.playlists(u, false)
 	if err != nil {
 		return err
 	}
@@ -189,7 +190,22 @@ func (l *Library) Lib(w http.ResponseWriter, r *http.Request, u httpx.User) erro
 		rows.Scan(&p)
 		likes = append(likes, p)
 	}
-	out := map[string]any{"playlists": pls, "likes": likes, "top": top, "recent": recent, "fresh": s.fresh}
+	// Para Inicio: playlists públicas de otras cuentas que este usuario aún no guardó.
+	all, err := l.playlists(u, true)
+	if err != nil {
+		return err
+	}
+	shared := []playlist{}
+	for _, p := range all {
+		if !p.Mine && len(shared) < 12 && !slices.ContainsFunc(pls, func(x playlist) bool { return x.ID == p.ID }) {
+			shared = append(shared, p)
+		}
+	}
+	pins, err := l.savedOf(u, "pin")
+	if err != nil {
+		return err
+	}
+	out := map[string]any{"playlists": pls, "shared": shared, "pins": pins, "likes": likes, "top": top, "recent": recent, "fresh": s.fresh}
 	if r.URL.Query().Has("catalog") {
 		// Álbumes y artistas van aparte, en /api/music/catalog: aquí solo lo de este usuario.
 		out["catalog"], out["mine"] = s.gen, map[string]any{"albums": albums, "artists": artists}
@@ -359,11 +375,13 @@ func savedKind(r *http.Request) (kind, col string, err error) {
 		return kind, "album_dir", nil
 	case "artist":
 		return kind, "artist_dir", nil
+	case "playlist", "pin":
+		return kind, "", nil
 	}
 	return "", "", httpx.Error(400, "tipo inválido")
 }
 
-// SavePut guarda un álbum o sigue a un artista; solo carpetas que existen en el índice.
+// SavePut guarda un álbum, sigue a un artista (solo carpetas que existen en el índice) o guarda la playlist pública de otra cuenta.
 func (l *Library) SavePut(w http.ResponseWriter, r *http.Request, u httpx.User) error {
 	kind, col, err := savedKind(r)
 	if err != nil {
@@ -374,7 +392,17 @@ func (l *Library) SavePut(w http.ResponseWriter, r *http.Request, u httpx.User) 
 		return fs.ErrNotExist
 	}
 	var one int
-	if err := l.DB.QueryRow(`SELECT 1 FROM tracks WHERE `+col+` = ? LIMIT 1`, path).Scan(&one); err != nil {
+	if kind == "pin" { // fijado arriba en Tu biblioteca; path es la ruta de la interfaz (playlist/3, album/…, artista/…, gustan)
+		if len(path) > 500 {
+			return fs.ErrNotExist
+		}
+		one = 1
+	} else if kind == "playlist" { // las propias ya están en Tu biblioteca
+		err = l.DB.QueryRow(`SELECT 1 FROM playlists WHERE CAST(id AS TEXT) = ? AND public AND user_id <> ?`, path, u.ID).Scan(&one)
+	} else {
+		err = l.DB.QueryRow(`SELECT 1 FROM tracks WHERE `+col+` = ? LIMIT 1`, path).Scan(&one)
+	}
+	if err != nil {
 		return err
 	}
 	_, err = l.DB.Exec(`INSERT OR IGNORE INTO saved(user_id, kind, path, at) VALUES(?, ?, ?, ?)`, u.ID, kind, path, time.Now().UnixMilli())

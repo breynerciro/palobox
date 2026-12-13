@@ -5,6 +5,13 @@ escucha desde una interfaz web que se instala en el celular como app (PWA).
 
 - **Música**: biblioteca compartida con álbumes, artistas, búsqueda, favoritos, listas y cola
   de reproducción.
+- **Playlists públicas**: como en Spotify, las playlists nacen públicas: las demás cuentas las encuentran en
+  Buscar y en Inicio, las oyen y las guardan en Tu biblioteca; solo su dueño las cambia o las vuelve privadas.
+  Pueden ser colaborativas (las demás cuentas les agregan, quitan y ordenan canciones), llevar descripción y
+  carátula propia, y se organizan en carpetas o se fijan arriba en Tu biblioteca (mantener presionado).
+- **Letras**: desde el menú de la canción que suena. Se piden una sola vez a [LRCLIB](https://lrclib.net) (le llegan
+  el título y el artista) y quedan en el servidor; si vienen sincronizadas, avanzan con la canción. Necesitan conexión.
+- **Hechos para ti**: un mix por cada género que más oyes, uno con lo que no has oído y el resumen del año.
 - **Dispositivos y jam**: eliges en cuál de tus dispositivos suena y lo controlas desde otro, o abres
   un jam para que otras personas escuchen lo mismo a la vez y manejen la cola contigo.
 - **Sin conexión** (todas las cuentas): descargas álbumes, playlists o canciones al celular y la app abre

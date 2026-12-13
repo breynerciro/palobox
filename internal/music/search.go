@@ -147,7 +147,7 @@ func (l *Library) Search(w http.ResponseWriter, r *http.Request, u httpx.User) e
 	if err != nil {
 		return err
 	}
-	pls, err := l.playlists(u)
+	pls, err := l.playlists(u, true)
 	if err != nil {
 		return err
 	}

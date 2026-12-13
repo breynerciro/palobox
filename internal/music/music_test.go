@@ -180,7 +180,7 @@ func TestEscuchaRepetida(t *testing.T) {
 // El orden de una playlist de 1.500 canciones no cabe en los 64 KB de ReadJSON.
 func TestOrdenPlaylistGrande(t *testing.T) {
 	l := biblioteca(t, nil)
-	l.exec(t, `INSERT INTO playlists VALUES(1, 1, 'Grande', 1)`)
+	l.exec(t, `INSERT INTO playlists(id, user_id, name, updated) VALUES(1, 1, 'Grande', 1)`)
 	paths := make([]string, 1500)
 	tx, _ := l.DB.Begin()
 	for i := range paths {

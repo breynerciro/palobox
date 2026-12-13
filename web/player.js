@@ -9,6 +9,7 @@ import * as offline from './offline.js';
 // Los paneles (cola, dispositivos y jam) y los gestos viven aparte; leen el estado con state() y cambian la
 // reproducción con las acciones que se exportan aquí.
 import { paintQueue, openQueue } from './player-queue.js';
+import { openLyrics, lyricsTick } from './lyrics.js';
 import { paintJam } from './player-jam.js';
 import './player-gestures.js';
 export { joinJam } from './player-jam.js';
@@ -573,6 +574,7 @@ $('#np-more').onclick = () => {
     !offline.active && { icon: 'heart', label: liked.has(t.path) ? 'Quitar de Canciones que te gustan' : 'Agregar a Canciones que te gustan', run: () => toggleLike(t.path) },
     !offline.active && { icon: 'list-plus', label: 'Agregar a playlist…', run: () => pickPlaylist($('#np-more'), t) },
     { icon: 'queue', label: 'Abrir la cola', run: openQueue },
+    !offline.active && { icon: 'list', label: 'Ver letra', run: () => openLyrics(t) }, // sin conexión no hay de dónde traerla
     !offline.active && { icon: 'cast', label: 'Dispositivos y jam', run: () => { toNormal(); $('#jam').showModal(); paintJam(); } },
     { icon: 'disc', label: 'Ir al álbum', run: () => leave(`album/${t.albumPath}`) },
     t.artistPath && { icon: 'user', label: 'Ir al artista', run: () => leave(`artista/${t.artistPath}`) },
@@ -659,6 +661,7 @@ function setSeek(s, p) {
   s.style.setProperty('--p', `${p * 100}%`);
 }
 function paintTimes(cur, dur) {
+  lyricsTick(queue[pos], cur);
   $('#np-cur').textContent = $('#cur').textContent = clock(cur);
   $('#np-dur').textContent = $('#dur').textContent = clock(dur);
 }
@@ -869,7 +872,7 @@ export function reset() {
   queue = order = [];
   pos = -1;
   user = '';
-  for (const d of [$('#np'), $('#queue'), $('#jam')]) d.close();
+  for (const d of [$('#np'), $('#queue'), $('#lyrics'), $('#jam')]) d.close();
   $('#player').hidden = true;
   document.body.classList.remove('has-player'); // player-tucked se queda: el siguiente usuario también lo ve minimizado
 }

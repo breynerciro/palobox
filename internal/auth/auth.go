@@ -315,6 +315,8 @@ func (s *Service) DeleteUser(id int64) error {
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
+		`DELETE FROM saved WHERE kind = 'playlist' AND path IN (SELECT CAST(id AS TEXT) FROM playlists WHERE user_id = ?)`,
+		`DELETE FROM playlist_folder WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = ?)`, `DELETE FROM playlist_folder WHERE user_id = ?`,
 		`DELETE FROM playlist_tracks WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = ?)`,
 		`DELETE FROM playlists WHERE user_id = ?`, `DELETE FROM likes WHERE user_id = ?`, `DELETE FROM plays WHERE user_id = ?`,
 		`DELETE FROM saved WHERE user_id = ?`, `DELETE FROM skips WHERE user_id = ?`, `DELETE FROM ai_uses WHERE user_id = ?`, `DELETE FROM sessions WHERE user_id = ?`,

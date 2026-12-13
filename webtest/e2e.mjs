@@ -324,6 +324,161 @@ try {
     must((await saved()).length > 100, 'la biblioteca no respondió');
   });
 
+  // otra crea una cuenta de prueba más (con su sesión) para lo que se comparte entre cuentas; gone() la borra.
+  const otra = async (name) => {
+    await api('/api/admin/users/' + name, 'DELETE');
+    const made = await api('/api/admin/users', 'POST', { name });
+    const inv = await out('/api/invite', 'POST', { token: made.data.token, pass: 'clave-' + pass });
+    must(inv.status === 200 && inv.cookie, `cuenta ${name}: ${inv.status} ${inv.text}`);
+    return { cookie: inv.cookie, gone: () => api('/api/admin/users/' + name, 'DELETE') };
+  };
+
+  let shared; // la playlist de prueba que se comparte: { id, base }
+  await step('playlists compartidas: otra cuenta la encuentra, la guarda y, colaborativa, le agrega', async () => {
+    const ten = (await api('/api/music/search?q=merengue')).data.tracks.slice(0, 10);
+    must(ten.length === 10, 'la búsqueda de prueba trajo menos de 10 canciones');
+    const made = await api('/api/music/playlists', 'POST', { name: 'e2e compartida zq', paths: ten.slice(0, 9).map((t) => t.path) });
+    must(made.status === 200, `crear: ${made.text}`);
+    shared = { id: made.data.id, base: '/api/music/playlists/' + made.data.id, ten };
+    const o = await otra('e2eotra');
+    try {
+      const found = await out('/api/music/search?q=compartida%20zq', 'GET', null, o.cookie);
+      must(found.data?.playlists?.some((p) => p.id === shared.id && p.owner === user), `la otra cuenta no la encuentra: ${found.text}`);
+      const pl = await out(shared.base, 'GET', null, o.cookie);
+      must(pl.status === 200 && pl.data.mine === false && pl.data.tracks.length === 9, `la otra cuenta no la abre: ${pl.status}`);
+      for (const [m, b, sub = ''] of [['PATCH', { name: 'x' }], ['DELETE'], ['PUT', null, '/cover']]) {
+        must((await out(shared.base + sub, m, b, o.cookie)).status === 404, `la otra cuenta pudo ${m} ${sub || 'la playlist'}`);
+      }
+      const save = `/api/music/saved?kind=playlist&path=${shared.id}`;
+      must((await out(save, 'PUT', null, o.cookie)).status === 200, 'guardarla');
+      must((await out('/api/music', 'GET', null, o.cookie)).data.playlists.some((p) => p.id === shared.id), 'guardada, no sale en su biblioteca');
+      const add = { paths: [ten[9].path] };
+      must((await out(shared.base + '/tracks', 'POST', add, o.cookie)).status === 404, 'agregó sin ser colaborativa');
+      must((await api(shared.base, 'PATCH', { collab: true, descr: 'Playlist de prueba de punta a punta' })).status === 200, 'hacerla colaborativa');
+      const r = await out(shared.base + '/tracks', 'POST', add, o.cookie);
+      must(r.status === 200 && r.data.count === 1, `colaborativa, la otra cuenta no agregó: ${r.status} ${r.text}`);
+      must((await out(shared.base + '/folder', 'PUT', { folder: 'e2e carpeta' }, o.cookie)).status === 200, 'carpeta de la otra cuenta');
+      must((await api(shared.base)).data.folder === '', 'la carpeta de la otra cuenta le apareció al dueño');
+      must((await api(shared.base, 'PATCH', { public: false })).status === 200, 'volverla privada');
+      must((await out(shared.base, 'GET', null, o.cookie)).status === 404, 'privada, la otra cuenta la sigue viendo');
+      must(!(await out('/api/music', 'GET', null, o.cookie)).data.playlists.some((p) => p.id === shared.id), 'privada, sigue en la biblioteca de la otra cuenta');
+      must((await api(shared.base, 'PATCH', { public: true })).status === 200, 'volverla pública');
+    } finally { await o.gone(); }
+    return '10 canciones, colaborativa';
+  });
+
+  await step('playlist: carátula propia, descripción, buscar y ordenar en la lista', async () => {
+    // Una imagen de verdad, hecha en la página: 300×300 con un degradado.
+    const art = await js(`
+      const c = document.createElement('canvas'); c.width = c.height = 300;
+      const g = c.getContext('2d'); const d = g.createLinearGradient(0, 0, 300, 300); d.addColorStop(0, '#161535'); d.addColorStop(1, '#00ffce');
+      g.fillStyle = d; g.fillRect(0, 0, 300, 300);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+      const r = await fetch(arg + '/cover', { method: 'PUT', body: blob });
+      const bad = await fetch(arg + '/cover', { method: 'PUT', body: 'no soy una imagen' });
+      const img = await fetch(arg + '/cover?v=1'); // la mala no se lleva la buena
+      return { put: r.status, bad: bad.status, img: img.status, type: img.headers.get('content-type') };`, shared.base);
+    must(art.put === 200 && art.bad === 400, `carátula: ${JSON.stringify(art)}`);
+    must(art.img === 200 && /image/.test(art.type), `una carátula inválida borró la buena: ${JSON.stringify(art)}`);
+    await js(`location.hash = '#/musica/playlist/' + arg`, shared.id);
+    await until(`${q('#view .hero h1')}?.textContent === 'e2e compartida zq' && document.querySelectorAll('#view .tracks [data-track]').length === 10`, 'la playlist en pantalla');
+    must(await js(`return !!document.querySelector('#view .hero img[src*="/cover?v="]')`), 'la carátula propia no sale en el encabezado');
+    must(await js(`return document.querySelector('#view').textContent.includes('Playlist de prueba de punta a punta')`), 'la descripción no sale');
+    must(await js(`return document.querySelector('#view .hero-label').textContent === 'Playlist colaborativa'`), 'no dice que es colaborativa');
+    await until(`document.querySelector('#view .hero img[src*="/cover?v="]')?.complete`, 'que cargue la carátula');
+    await shot('playlist-propia');
+    // Buscar dentro de la lista: con 10 canciones sale el campo.
+    const word = shared.ten[3].title.split(/\s+/).find((w) => w.length > 3) || shared.ten[3].title;
+    await js(`const i = document.querySelector('#view input.find'); i.value = arg; i.dispatchEvent(new Event('input'));`, word);
+    const left = await js(`return [...document.querySelectorAll('#view .tracks [data-track]')].map((r) => r.dataset.track)`);
+    must(left.length >= 1 && left.length < 10 && left.includes(shared.ten[3].path), `buscar «${word}» dejó ${left.length}`);
+    await js(`const i = document.querySelector('#view input.find'); i.value = ''; i.dispatchEvent(new Event('input'));`);
+    // Ordenar por título.
+    await js(`[...document.querySelectorAll('#view .toolbar .chip')].find((b) => b.textContent === 'Ordenar').click()`);
+    await until(`${q('#menu')}.open`, 'el menú de ordenar');
+    await js(`[...document.querySelectorAll('#menu .menu-item')].find((b) => b.textContent === 'Título').click()`);
+    const titles = await js(`return [...document.querySelectorAll('#view .tracks [data-track] .row-text p:first-child')].map((p) => p.textContent)`);
+    must(titles.length === 10 && titles.every((t, i) => !i || titles[i - 1].localeCompare(t, 'es') <= 0), `no quedó por título: ${titles.join(' | ')}`);
+    await shot('playlist-ordenada');
+    // El menú de la playlist trae lo nuevo.
+    await js(`document.querySelector('#view .actions [aria-haspopup=menu]').click()`);
+    await until(`${q('#menu')}.open`, 'el menú de la playlist');
+    const items = await js(`return [...document.querySelectorAll('#menu .menu-item')].map((b) => b.textContent)`);
+    for (const want of ['Cambiar descripción', 'Cambiar carátula', 'Hacer privada', 'Dejar de ser colaborativa', 'Agregar a otra playlist…', 'Mover a carpeta…']) must(items.includes(want), `falta «${want}» en el menú: ${items.join(', ')}`);
+    await shot('playlist-menu');
+    await js(`document.querySelector('#menu').close()`);
+  });
+
+  await step('Tu biblioteca: carpetas y fijados', async () => {
+    must((await api(shared.base + '/folder', 'PUT', { folder: 'e2e carpeta' })).status === 200, 'mover a carpeta');
+    must((await api(shared.base + '/folder', 'PUT', { folder: 'con/barra' })).status === 400, 'aceptó una carpeta con «/»');
+    await js(`location.hash = '#/musica/buscar'`); // pasar por otra vista: si ya estaba en Tu biblioteca no se repinta
+    await sleep(300);
+    await js(`location.hash = '#/musica/biblioteca'`);
+    const row = (name) => `[...document.querySelectorAll('#view .row, #view .card')].find((r) => r.querySelector('p')?.textContent === ${JSON.stringify(name)})`;
+    await until(row('e2e carpeta'), 'la carpeta en Tu biblioteca');
+    must(!(await js(`return !!(${row('e2e compartida zq')})`)), 'la playlist de la carpeta sale también suelta');
+    // Mantener presionada la carpeta: Fijar arriba.
+    await js(`${row('e2e carpeta')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await until(`${q('#menu')}.open`, 'el menú de fijar');
+    await js(`[...document.querySelectorAll('#menu .menu-item')].find((b) => b.textContent === 'Fijar arriba').click()`);
+    await until(`${row('e2e carpeta')}?.textContent.includes('Fijado')`, 'que quede fijada');
+    must(await js(`const r = [...document.querySelectorAll('#view .row, #view .card')]; return r.indexOf(${row('e2e carpeta')}) <= 1`), 'lo fijado no quedó arriba (después de Canciones que te gustan)');
+    await shot('biblioteca-carpeta-fijada');
+    await js(`location.hash = '#/musica/carpeta/' + encodeURIComponent('e2e carpeta')`);
+    await until(row('e2e compartida zq'), 'la playlist dentro de la carpeta');
+    await shot('carpeta');
+    must((await api('/api/music/saved?kind=pin&path=' + encodeURIComponent('carpeta/e2e carpeta'), 'DELETE')).status === 200, 'desfijar');
+  });
+
+  await step('hechos para ti: mixes por género y resumen del año', async () => {
+    // Escuchas de merengue suficientes para que salga su mix (3 canciones del mismo género, como mínimo).
+    for (const t of shared.ten.slice(0, 6)) must((await api('/api/music/plays', 'POST', { path: t.path })).status === 200, 'escucha');
+    const m = await api('/api/music/mixes');
+    must(m.status === 200 && Array.isArray(m.data), `mixes: ${m.status}`);
+    const sum = await api('/api/music/summary');
+    must(sum.status === 200 && sum.data.plays >= 6 && sum.data.topTracks.length > 0, `resumen: ${sum.text}`);
+    // Los mixes se piden una vez por sesión: recargar para que Inicio vea los nuevos.
+    await js(`location.hash = '#/musica'; location.reload()`);
+    await sleep(1500);
+    await until(`!${q('#app')}.hidden && [...document.querySelectorAll('#view h2')].some((h) => h.textContent.includes('Hechos para ti'))`, 'la fila «Hechos para ti»');
+    await shot('inicio-hechos-para-ti');
+    const keys = m.data.map((x) => x.key);
+    if (keys.length) {
+      await js(`location.hash = '#/musica/mix/' + arg`, keys[0]);
+      await until(`${q('#view .hero h1')} && document.querySelectorAll('#view .tracks [data-track]').length >= 10`, 'la página del mix');
+      await shot('mix');
+    }
+    await js(`location.hash = '#/musica/resumen'`);
+    await until(`${q('#view .hero h1')}?.textContent.startsWith('Tu ')`, 'el resumen del año');
+    await shot('resumen');
+    return `mixes: ${keys.join(', ') || 'ninguno'}; resumen: ${sum.data.plays} reproducciones, ${sum.data.minutes} min`;
+  });
+
+  await step('letras: el panel trae la letra de LRCLIB y la segunda vez sale de la base', async () => {
+    const t0 = Date.now();
+    const first = await api('/api/music/lyrics?path=' + encodeURIComponent(seed.path));
+    const ms1 = Date.now() - t0;
+    must(first.status === 200 && typeof first.data.synced === 'string', `letra: ${first.status} ${first.text}`);
+    const t1 = Date.now();
+    must((await api('/api/music/lyrics?path=' + encodeURIComponent(seed.path))).status === 200, 'segunda consulta');
+    const ms2 = Date.now() - t1;
+    must((await api('/api/music/lyrics?path=no/existe.mp3')).status === 404, 'letra de una canción que no existe');
+    // Una canción muy conocida, para ver una sincronizada de verdad en el panel.
+    const famous = (await api('/api/music/search?q=' + encodeURIComponent('A Dios le pido'))).data.tracks[0] || seed;
+    await js(`const m = await import('/lyrics.js'); m.openLyrics(arg);`, famous);
+    await until(`${q('#lyrics')}.open && !${q('#lyrics-body')}.textContent.includes('Buscando')`, 'la letra en el panel', 20000);
+    const state = await js(`const b = document.querySelector('#lyrics-body'); return { synced: b.classList.contains('synced'), lines: b.children.length, text: b.textContent.slice(0, 60) }`);
+    await shot('letra');
+    await js(`document.querySelector('#lyrics-close').click()`);
+    return `«${seed.title}»: ${first.data.synced ? 'sincronizada' : first.data.plain ? 'texto' : 'sin letra'} (${ms1} ms, luego ${ms2} ms); «${famous.title}»: ${state.synced ? 'sincronizada' : 'no sincronizada'}, ${state.lines} líneas`;
+  });
+
+  await step('borrar la playlist compartida', async () => {
+    must((await api(shared.base, 'DELETE')).status === 200, 'borrar');
+    must((await api(shared.base + '/cover?v=' + Date.now())).status === 404, 'la carátula quedó'); // otra v: la de antes queda en la caché del navegador
+  });
+
   await step('descargas: cada quien ve las suyas y la cola completa es del panel', async () => {
     // En esta copia el servicio no está activado: las dos listas responden vacías y deshabilitadas, sin error.
     for (const u of ['/api/spotdl', '/api/spotdl?all=1']) {
@@ -424,6 +579,7 @@ try {
     must((await out('/api/admin/users', 'POST', { name: 'otro' }, inv.cookie)).status === 403, 'el invitado pudo crear usuarios');
     // Lo de una persona no lo toca otra.
     const mine = await api('/api/music/playlists', 'POST', { name: 'e2e privada' });
+    must((await api('/api/music/playlists/' + mine.data.id, 'PATCH', { public: false })).status === 200, 'volverla privada');
     for (const [m, b] of [['GET'], ['PATCH', { name: 'x' }], ['DELETE']]) must((await out('/api/music/playlists/' + mine.data.id, m, b, inv.cookie)).status === 404, `el invitado pudo ${m} una playlist ajena`);
     await api('/api/music/playlists/' + mine.data.id, 'DELETE');
     // Entrar con contraseña: la buena sí, la mala no.

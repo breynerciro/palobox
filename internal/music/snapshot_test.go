@@ -52,7 +52,7 @@ func sintetica(tb testing.TB, n int) (*Library, httpx.User) {
 			tx.Exec(`INSERT INTO playlist_tracks VALUES(1, ?, ?)`, p, i)
 		}
 	}
-	tx.Exec(`INSERT INTO playlists VALUES(1, 1, 'Carretera', 1)`)
+	tx.Exec(`INSERT INTO playlists(id, user_id, name, updated) VALUES(1, 1, 'Carretera', 1)`)
 	if err := tx.Commit(); err != nil {
 		tb.Fatal(err)
 	}

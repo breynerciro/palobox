@@ -4,7 +4,7 @@ import { href, go, render, route } from './nav.js';
 import { api, userName } from './session.js';
 import * as offline from './offline.js';
 import { playAt, isShuffle, markPlaying } from './player.js';
-import { library, ensureLib, freshLib, liked, newPlaylist, cover, item, card, libRow, trackList, trackMenu, albumMenu, holdMenu, libItems, saveButton, downloadButton, offlineBox, downloadsCover, wipeDownloads } from './music.js';
+import { library, ensureLib, freshLib, liked, newPlaylist, addAllTo, pinnable, playlistCover, cover, item, card, libRow, trackList, trackMenu, albumMenu, holdMenu, libItems, saveButton, downloadButton, offlineBox, downloadsCover, wipeDownloads } from './music.js';
 
 const OFFLINE = 'Sin conexión con el servidor.';
 const frag = (...kids) => { const f = document.createDocumentFragment(); f.append(...kids.flat().filter(Boolean)); return f; };
@@ -35,6 +35,9 @@ export function musicView(path) {
     case 'album': return albumView(arg);
     case 'artista': return artistView(arg);
     case 'playlist': return playlistView(arg);
+    case 'carpeta': return folderView(arg);
+    case 'mix': return mixView(arg);
+    case 'resumen': return summaryView();
     case 'gustan': return likedView();
     case 'descargas': return downloadsView();
   }
@@ -85,7 +88,8 @@ async function homeView() {
   const extra = Promise.all([
     getJSON('/api/music/radio').catch(() => null),
     pick ? getJSON(`/api/music/artist?path=${encodeURIComponent(pick.path)}`).catch(() => null) : null,
-  ]).then(([random, artist]) => ({ random: random || [], artist }));
+    offline.active ? null : mixes(),
+  ]).then(([random, artist, made]) => ({ random: random || [], artist, made: made || [] }));
   // Accesos rápidos: playlists, me gusta y álbumes de verdad (varias canciones) que tocaste hace poco.
   const heard = d.albums.filter((a) => a.played && a.tracks > 1);
   const quick = [liked.size > 0 && item.liked(), ...[...d.playlists.map(item.playlist), ...heard.map(item.album)].sort((a, b) => b.when - a.when)].filter(Boolean).slice(0, 8);
@@ -151,8 +155,10 @@ function shelves(d, extra) {
   }
   const late = el('div', { style: 'display: contents' }); // sin caja propia: sus filas se acomodan como las demás
   out.push(late);
-  extra?.then(({ random, artist }) => {
-    const rows = [];
+  extra?.then(({ random, artist, made }) => {
+    // Hechos para ti: un mix por género que más oyes, uno de lo que no has oído y el resumen del año.
+    const rows = [shelf('Hechos para ti', [...made.map((m) => card(mixItem(m))),
+      (d.top || []).length > 0 && !offline.active && card({ href: href('musica', 'resumen'), name: `Tu ${new Date().getFullYear()}`, sub: 'Resumen del año', art: () => cover(null, { glyph: 'activity' }) })].filter(Boolean))];
     if (artist) {
       const more = fresh([...artist.popular, ...artist.tracks.filter((t) => !artist.popular.some((p) => p.path === t.path))]);
       rows.push(songs(`Más de ${artist.name}`, more, el('a', { className: 'section-link', href: href('musica', `artista/${artist.path}`), textContent: 'Ver artista' })));
@@ -160,10 +166,21 @@ function shelves(d, extra) {
     rows.push(songs('Descubre en tu biblioteca', fresh(random)));
     late.replaceChildren(frag(rows)); // si el usuario ya se fue de Inicio, esto queda en una vista descartada
   });
+  out.push(shelf('Playlists de otras cuentas', (d.shared || []).map((p) => card(item.playlist(p)))));
   // Artistas con varias canciones: los de una sola ya salen en las filas de canciones.
   out.push(shelf('Tus artistas', d.artists.filter((a) => a.tracks >= 3).sort((a, b) => b.plays - a.plays || b.tracks - a.tracks).slice(0, 12).map((a) => card(item.artist(a)))));
   return frag(out);
 }
+
+// Mixes: se piden una vez por sesión, para que la página de un mix traiga lo mismo que mostró su tarjeta.
+let mixesOf = null; // { user, list: promesa }
+function mixes() {
+  if (mixesOf?.user !== userName) mixesOf = { user: userName, list: getJSON('/api/music/mixes').catch(() => { mixesOf = null; return null; }) };
+  return mixesOf.list;
+}
+const mixName = (key) => (key === 'descubre' ? 'Descubrimiento' : `Mix ${genreName(key)}`);
+const mixItem = (m) => ({ href: href('musica', `mix/${m.key}`), name: mixName(m.key), sub: [...new Set(m.tracks.map((t) => lead(t.artist)))].slice(0, 3).join(', '),
+  art: (small) => cover(m.tracks[0].albumPath, { small }) });
 
 // Buscar: un solo campo. Un enlace de Spotify o de YouTube se ofrece para descargar; cualquier otro
 // texto busca en la biblioteca.
@@ -311,7 +328,7 @@ async function suggestView() {
   return frag(
     recents.length > 0 && frag(Object.assign(heading('Búsquedas recientes'), { className: 'section-title recent-searches' }), ul, more),
     browse.length ? frag(heading('Explora por artista', browse.length), el('div', { className: 'cards compact' }, browse.map((a) => card(item.artist(a), songs(a.tracks)))))
-      : empty('search', 'Busca en tu música', 'Artistas, álbumes, canciones o tus playlists. Pega uno o varios enlaces para descargar lo que falta.'));
+      : empty('search', 'Busca en tu música', 'Artistas, álbumes, canciones o playlists. Pega uno o varios enlaces para descargar lo que falta.'));
 }
 
 async function resultsView(q) {
@@ -338,7 +355,7 @@ async function resultsView(q) {
   } else out.push(note('Aún no está en PaloBox. Pega aquí su enlace para descargarlo.', 'first'));
   out.push(shelf('Artistas', artists.map((a) => card(item.artist(a)))),
     shelf('Álbumes', albums.filter((a) => a.tracks > 1).map((a) => albumCard(a, joinText(a.artist, a.year)))), // los de una canción ya salen como canción
-    shelf('Tus playlists', playlists.map((p) => card(item.playlist(p)))));
+    shelf('Playlists', playlists.map((p) => card(item.playlist(p)))));
   if (tracks.length > 5) out.push(heading('Más canciones'), trackList(tracks.slice(5), { covers: true, sub: (t) => joinText(t.artist, t.album) }));
   // Lo que se abre o reproduce desde aquí queda en las búsquedas recientes.
   return el('div', { onclick: (e) => e.target.closest('a, button') && remember(q) }, out);
@@ -491,8 +508,8 @@ async function libraryView() {
     layout.replaceChildren(icon(grid ? 'list' : 'grid'));
     layout.setAttribute('aria-label', grid ? 'Ver como lista' : 'Ver como cuadrícula');
     const items = libItems(d, { show: filter, recent });
-    box.replaceChildren(grid ? el('div', { className: 'cards compact' }, items.map((it) => card(it)))
-      : el('ul', { className: 'list lib' }, items.map((it) => el('li', {}, libRow(it)))));
+    box.replaceChildren(grid ? el('div', { className: 'cards compact' }, items.map((it) => pinnable(card(it), it)))
+      : el('ul', { className: 'list lib' }, items.map((it) => el('li', {}, pinnable(libRow(it), it)))));
   }
   paint();
   const filters = el('div', { className: 'toolbar' }, chips);
@@ -515,31 +532,44 @@ const tint = (hero, art) => art.querySelector('img')?.addEventListener('load', (
 const GENRES = { regueton: 'Reguetón', norteno: 'Norteño', 'hip-hop': 'Rap' }; // el servidor ya une rap, rock y pop sin importar el idioma
 const genreName = (g) => { const k = g.split('/').pop(); return GENRES[k] ?? k[0].toUpperCase() + k.slice(1); };
 // byGenre devuelve { body, shown }. list(pistas, filtrada) pinta la lista; shown() son las pistas a la vista.
+// Además de las etiquetas, una lista larga trae un campo para buscar en ella y un botón para ordenarla; con
+// cualquiera de los tres puesto la lista cuenta como filtrada (no se reordena a mano).
 // shortcut: sin conexión no hay catálogo de artistas y las etiquetas no salen; guardar el género con lo descargado si hace falta.
+const SORTS = [['', 'Orden de la lista'], ['title', 'Título'], ['artist', 'Artista'], ['album', 'Álbum'], ['dur', 'Duración']];
 function byGenre(d, tracks, list) {
   const of = new Map((d?.artists || []).map((a) => [a.path, a.genre]));
   const genre = (t) => of.get(t.path.split('/')[0]); // la carpeta del artista, como en el servidor
   const count = new Map();
   for (const t of tracks) if (genre(t)) count.set(genre(t), (count.get(genre(t)) || 0) + 1);
-  if (count.size < 2) return { body: list(tracks, false), shown: () => tracks };
-  let on = '';
+  if (count.size < 2 && tracks.length < 3) return { body: list(tracks, false), shown: () => tracks };
+  let on = '', text = '', sort = '';
   let shown = tracks;
   const box = el('div', {});
-  const chips = [...count].sort((a, b) => b[1] - a[1]).map(([g]) => {
+  const again = () => { paint(); markPlaying(); };
+  const chips = count.size < 2 ? [] : [...count].sort((a, b) => b[1] - a[1]).map(([g]) => {
     const b = el('button', { className: 'chip', textContent: genreName(g) });
-    b.onclick = () => { on = on === g ? '' : g; paint(); markPlaying(); };
+    b.onclick = () => { on = on === g ? '' : g; again(); };
     b.dataset.k = g;
     return b;
   });
+  const find = tracks.length >= 8 && el('input', { type: 'search', className: 'chip find', placeholder: 'Buscar en la lista' });
+  if (find) {
+    find.setAttribute('aria-label', 'Buscar en esta lista');
+    find.oninput = () => { text = fold(find.value.trim()); again(); };
+  }
+  const order = tracks.length >= 3 && el('button', { className: 'chip' });
+  if (order) order.onclick = () => menu(order, 'Ordenar por', SORTS.map(([k, label]) => ({ icon: k === sort ? 'check' : 'list', label, run: () => { sort = k; again(); } })));
   function paint() {
-    shown = on ? tracks.filter((t) => genre(t) === on) : tracks;
+    shown = tracks.filter((t) => (!on || genre(t) === on) && (!text || fold(`${t.title} ${t.artist} ${t.album}`).includes(text)));
+    if (sort) shown = [...shown].sort((a, b) => (sort === 'dur' ? a.dur - b.dur : String(a[sort]).localeCompare(String(b[sort]), 'es')));
     for (const b of chips) b.setAttribute('aria-pressed', on === b.dataset.k);
-    box.replaceChildren(list(shown, !!on));
+    if (order) order.textContent = sort ? `Por ${SORTS.find(([k]) => k === sort)[1].toLowerCase()}` : 'Ordenar';
+    box.replaceChildren(shown.length ? list(shown, !!(on || text || sort)) : note('Nada en esta lista coincide.'));
   }
   paint();
-  const bar = el('div', { className: 'toolbar' }, chips);
+  const bar = el('div', { className: 'toolbar' }, find, order, chips);
   bar.setAttribute('role', 'group');
-  bar.setAttribute('aria-label', 'Filtrar por género');
+  bar.setAttribute('aria-label', 'Buscar, ordenar y filtrar por género');
   return { body: frag(bar, box), shown: () => shown };
 }
 
@@ -634,24 +664,63 @@ async function playlistView(id) {
     paths.splice(to, 0, ...paths.splice(from, 1));
     if (await send(`${base}/order`, json('PUT', { paths }), 'No se pudo cambiar el orden.')) render();
   };
+  // La playlist de otra cuenta se oye, se guarda en Tu biblioteca y se descarga; solo si es colaborativa se le
+  // agregan, quitan y reordenan canciones. Nombre, descripción, carátula y borrarla son del dueño.
+  const mine = pl.mine !== false; // sin conexión no viene: todas se ven igual y ninguna se edita
+  const canEdit = mine || pl.collab;
+  const sv = { path: pl.id, name: pl.name, saved: pl.saved };
+  const patch = async (body, fail, done) => {
+    if (!(await send(base, json('PATCH', body), fail))) return;
+    if (done) toast(done, { kind: 'ok' });
+    render();
+  };
+  const pickCover = () => {
+    const f = el('input', { type: 'file', accept: 'image/*' });
+    f.onchange = async () => {
+      if (f.files[0] && await send(`${base}/cover`, { method: 'PUT', body: f.files[0] }, 'No se pudo usar esa imagen. Prueba con un JPG o PNG de menos de 8 MB.')) render();
+    };
+    f.click();
+  };
+  const toFolder = async (folder) => { if (await send(`${base}/folder`, json('PUT', { folder }), 'No se pudo mover la playlist. El nombre de la carpeta no puede llevar «/».')) render(); };
   const more = el('button', { className: 'icon-btn' }, icon('more'));
   more.setAttribute('aria-label', `Más acciones para ${pl.name}`);
   more.setAttribute('aria-haspopup', 'menu');
   more.onclick = () => menu(more, `Acciones de ${pl.name}`, [
-    { icon: 'edit', label: 'Cambiar nombre', run: async () => {
+    mine && { icon: 'edit', label: 'Cambiar nombre', run: async () => {
       const name = await ask({ heading: 'Cambiar nombre', input: pl.name, ok: 'Guardar' });
-      if (name && name !== pl.name && await send(base, json('PATCH', { name }), 'No se pudo cambiar el nombre.')) render();
+      if (name && name !== pl.name) patch({ name }, 'No se pudo cambiar el nombre.');
     } },
-    { icon: 'trash', label: 'Eliminar playlist', danger: true, run: async () => {
+    mine && { icon: 'info', label: pl.descr ? 'Cambiar descripción' : 'Agregar descripción', run: async () => {
+      const descr = await ask({ heading: 'Descripción', text: 'Hasta 300 caracteres. Déjala vacía para quitarla.', input: pl.descr || '', label: 'Descripción', ok: 'Guardar' });
+      if (descr != null && descr !== (pl.descr || '')) patch({ descr }, 'No se pudo guardar la descripción.');
+    } },
+    mine && { icon: 'image', label: pl.art ? 'Cambiar carátula' : 'Subir carátula', run: pickCover },
+    mine && pl.art > 0 && { icon: 'x', label: 'Quitar carátula', run: async () => { if (await send(`${base}/cover`, { method: 'DELETE' }, 'No se pudo quitar la carátula.')) render(); } },
+    mine && { icon: 'user', label: pl.public === false ? 'Hacer pública' : 'Hacer privada',
+      run: () => patch({ public: pl.public === false }, 'No se pudo cambiar la playlist.', pl.public === false ? 'Ahora las demás cuentas pueden encontrarla y guardarla.' : 'Ahora solo tú la ves.') },
+    mine && pl.public !== false && { icon: 'list-plus', label: pl.collab ? 'Dejar de ser colaborativa' : 'Hacer colaborativa',
+      run: () => patch({ collab: !pl.collab }, 'No se pudo cambiar la playlist.', pl.collab ? 'Ahora solo tú le cambias las canciones.' : 'Ahora las demás cuentas pueden agregarle, quitarle y ordenarle canciones.') },
+    tracks.length > 0 && { icon: 'music', label: 'Agregar a otra playlist…', run: () => addAllTo(more, tracks, pl.name, pl.id) },
+    (mine || sv.saved > 0) && { icon: 'library', label: 'Mover a carpeta…', run: () => menu(more, 'Mover a carpeta', [
+      { icon: 'plus', label: 'Nueva carpeta', run: async () => { const n = await ask({ heading: 'Nueva carpeta', input: '', ok: 'Crear' }); if (n) toFolder(n); } },
+      ...[...new Set((d?.playlists || []).map((p) => p.folder).filter(Boolean))].filter((f) => f !== pl.folder).map((f) => ({ icon: 'library', label: f, run: () => toFolder(f) })),
+      pl.folder && { icon: 'x', label: `Sacar de «${pl.folder}»`, run: () => toFolder('') },
+    ]) },
+    mine && { icon: 'trash', label: 'Eliminar playlist', danger: true, run: async () => {
       if (!(await ask({ heading: `¿Eliminar «${pl.name}»?`, text: 'Las canciones siguen en la biblioteca.', ok: 'Eliminar', danger: true }))) return;
       if (await send(base, { method: 'DELETE' }, 'No se pudo eliminar la playlist.')) go('musica', 'biblioteca');
     } },
   ]);
+  const save = !mine && saveButton('playlist', sv);
+  const dl = downloadButton(tracks, pl);
+  // Descargarla la guarda antes, como en Spotify: sin eso el celular la olvida al refrescar la biblioteca.
+  const down = dl?.onclick;
+  if (down && save) dl.onclick = async () => { if (!sv.saved && dl.getAttribute('aria-pressed') === 'false') await save.onclick(); return down(); };
   // Sin conexión la playlist se ve y suena, pero no se edita. Filtrada por género tampoco se reordena:
   // las posiciones a la vista no son las de la playlist.
   const { body, shown } = byGenre(d, tracks, (ts, filtered) => trackList(ts, {
-      covers: true, sub: (t) => joinText(t.artist, t.album), onMove: offline.active || filtered ? undefined : move,
-      extra: (t, i) => !offline.active && [
+      covers: true, sub: (t) => joinText(t.artist, t.album), onMove: offline.active || filtered || !canEdit ? undefined : move,
+      extra: (t, i) => !offline.active && canEdit && [
         !filtered && i > 0 && { icon: 'up', label: 'Subir', run: () => move(i, i - 1) },
         !filtered && i < tracks.length - 1 && { icon: 'down', label: 'Bajar', run: () => move(i, i + 1) },
         { icon: 'x', label: 'Quitar de esta playlist', danger: true, run: async () => {
@@ -660,8 +729,47 @@ async function playlistView(id) {
       ],
     }));
   return page({
-    label: 'Playlist', title: pl.name, art: cover(tracks.length ? tracks[0].albumPath : null), tracks, actions: [downloadButton(tracks, pl), !offline.active && more],
-    meta: [songs(tracks.length), total(tracks)], shown,
-    body: !tracks.length ? emptyList() : body,
+    label: pl.collab ? 'Playlist colaborativa' : 'Playlist', title: pl.name, art: playlistCover({ id: pl.id, art: pl.art, tracks: tracks.length, cover: tracks[0]?.albumPath }),
+    tracks, actions: [save, dl, !offline.active && more],
+    meta: [pl.owner, mine && pl.public === false && 'Privada', songs(tracks.length), total(tracks)], shown,
+    body: frag(pl.descr && note(pl.descr),
+      tracks.length ? body : canEdit ? emptyList() : empty('music', 'Aún no hay canciones aquí', `${pl.owner} todavía no le ha agregado canciones.`)),
+  });
+}
+
+// Carpeta de playlists de Tu biblioteca.
+async function folderView(name) {
+  const d = await ensureLib();
+  const pls = d.playlists.filter((p) => p.folder === name);
+  if (!pls.length) return gone('Esta carpeta ya no está');
+  document.title = `${name} · PaloBox`;
+  return frag(heading(name, pls.length), el('ul', { className: 'list lib' }, pls.map((p) => el('li', {}, libRow(item.playlist(p))))));
+}
+
+// Un mix de Inicio: canciones escogidas por lo que oyes. No se guarda solo; «Agregar a otra playlist» lo deja fijo.
+async function mixView(key) {
+  const [list] = await Promise.all([mixes(), ensureLib().catch(() => {})]);
+  const m = list?.find((x) => x.key === key);
+  if (!m) return gone('Este mix ya no está');
+  const keep = el('button', { className: 'icon-btn' }, icon('list-plus'));
+  keep.setAttribute('aria-label', 'Guardar como playlist');
+  keep.onclick = () => addAllTo(keep, m.tracks, mixName(key));
+  return page({
+    label: 'Mix', title: mixName(key), art: cover(m.tracks[0].albumPath), tracks: m.tracks, actions: [!offline.active && keep, downloadButton(m.tracks)],
+    meta: ['Hecho para ti', songs(m.tracks.length), total(m.tracks)],
+    body: trackList(m.tracks, { covers: true, sub: (t) => joinText(t.artist, t.album) }),
+  });
+}
+
+// Resumen del año: cuánto oíste y qué fue lo que más.
+async function summaryView() {
+  const s = await getJSON('/api/music/summary');
+  if (!s?.plays) return empty('activity', 'Aún no hay resumen', 'Cuando lleves un tiempo oyendo música este año, aquí verás tus canciones y artistas más escuchados.', linkBtn('Ir a Inicio', href('musica'), 'home'));
+  return page({
+    label: 'Resumen del año', title: `Tu ${s.year} en PaloBox`, art: cover(s.topTracks[0]?.albumPath ?? null), tracks: s.topTracks,
+    meta: [plural(s.minutes, 'minuto', 'minutos'), plural(s.plays, 'reproducción', 'reproducciones'), plural(s.artists, 'artista', 'artistas')],
+    body: frag(s.genres.length > 0 && note(`Lo que más sonó: ${s.genres.map(genreName).join(', ')}.`),
+      heading('Tus canciones del año'), trackList(s.topTracks, { covers: true, sub: (t) => joinText(t.artist, t.album) }),
+      heading('Tus artistas del año'), el('div', { className: 'cards' }, s.topArtists.map((a) => card(item.artist({ ...a, played: 0, saved: 0 }), plural(a.plays, 'reproducción', 'reproducciones'))))),
   });
 }

@@ -237,6 +237,7 @@ li[draggable=true] { cursor: grab; }
 .chip { flex: none; font: inherit; font-size: .9rem; font-weight: 600; min-height: 44px; padding: 0 16px; cursor: pointer;
   border-radius: 999px; border: 1px solid var(--line); background: var(--glass); color: var(--text); transition: transform var(--fast); }
 .chip[aria-pressed=true] { background: var(--grad); color: var(--on-accent); border-color: transparent; }
+body .chip.find, body.music .chip.find { cursor: text; font-size: 1rem; font-weight: 400; width: 12rem; } /* 16 px: con menos, el iPhone acerca la página al enfocarlo */
 
 .dl-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px var(--gutter) 0; padding: 16px;
   background: var(--surface); border: 1px solid color-mix(in srgb, var(--t-audio) 45%, var(--line)); border-radius: var(--radius); }
@@ -284,7 +285,7 @@ li[draggable=true] { cursor: grab; }
 .panel::backdrop { background: rgb(0 0 0 / .5); }
 .panel-head { display: flex; align-items: center; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 8px) 8px 0 var(--gutter); }
 .panel-head h2 { font-size: 1.15rem; }
-#queue-body, #jam-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(var(--safe-b) + 16px); }
+#queue-body, #jam-body, #lyrics-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(var(--safe-b) + 16px); }
 /* translateZ: en Safari de iOS, una lista con esquinas redondeadas y overflow oculto dentro de un panel con scroll deja filas en blanco al desplazarse */
 #queue-body .list, #jam-body .list { background: var(--surface-2); transform: translateZ(0); }
 
@@ -575,12 +576,19 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
   /* Las hojas y la pantalla completa suben desde abajo al abrir, en vez de aparecer de golpe. */
   #queue[open], #np[open] { animation: rise var(--med) var(--ease); }
   #queue.full { height: 100dvh; border-radius: 0; }
+  #lyrics { width: 100vw; } /* la letra se lee a todo lo ancho, como el reproductor */
   #queue .panel-head { position: relative; padding-top: 20px; touch-action: none; }
   #queue.full .panel-head { padding-top: calc(env(safe-area-inset-top) + 20px); }
   .sheet-grip { display: block; position: absolute; top: 8px; left: 50%; translate: -50% 0; width: 36px; height: 4px; border-radius: 999px; background: var(--line); }
   #queue.full .sheet-grip { top: calc(env(safe-area-inset-top) + 8px); }
 }
 @keyframes rise { from { transform: translateY(100%); } }
+/* Letra: versos grandes; con letra sincronizada los demás se atenúan y el que suena queda en blanco. */
+#lyrics-body { padding: 12px var(--gutter) calc(var(--safe-b) + 40vh); }
+#lyrics-body p { margin: 0 0 14px; font-size: 1.3rem; font-weight: 700; line-height: 1.35; }
+#lyrics-body p.muted { font-size: .95rem; font-weight: 400; }
+#lyrics-body.synced p { color: var(--muted); transition: color var(--fast); }
+#lyrics-body.synced p.on { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { #queue { transition: none; } }
 
 /* Avatar con la inicial y menú de la cuenta (panel desde la izquierda). El botón de la barra solo sale en el celular, en Música. */

@@ -138,7 +138,33 @@ export async function pickPlaylist(anchor, t) {
   const { playlists } = await ensureLib().catch(() => ({ playlists: [] }));
   menu(anchor, 'Agregar a playlist', [
     { icon: 'plus', label: 'Nueva playlist', run: () => createPlaylist(t) },
-    ...playlists.map((p) => ({ icon: 'music', label: p.name, run: () => addTo(p, t) })),
+    ...playlists.filter(editable).map((p) => ({ icon: 'music', label: p.name, run: () => addTo(p, t) })),
+  ]);
+}
+// De las guardadas de otros solo las colaborativas reciben canciones.
+const editable = (p) => p.mine !== false || p.collab;
+// addAllTo abre el menú para llevar todas esas canciones a otra playlist (o a una nueva): así se copia una ajena o un mix.
+// name: el nombre que se propone para la nueva; except: id de la playlist de donde salen.
+export async function addAllTo(anchor, tracks, name, except) {
+  const { playlists } = await ensureLib().catch(() => ({ playlists: [] }));
+  const send = async (p) => {
+    const r = await api(`/api/music/playlists/${p.id}/tracks`, json('POST', { paths: tracks.map((t) => t.path) })).catch(() => null);
+    if (!r?.ok) return toast(r ? 'No se pudieron agregar las canciones.' : OFFLINE, { kind: 'warn' });
+    const { count } = await r.json();
+    toast(count ? `${plural(count, 'canción agregada', 'canciones agregadas')} a «${p.name}».` : `«${p.name}» ya las tenía todas.`, { kind: 'ok' });
+    await library().catch(() => {});
+    return true;
+  };
+  menu(anchor, 'Agregar a otra playlist', [
+    { icon: 'plus', label: 'Nueva playlist', run: async () => {
+      const n = await ask({ heading: 'Nueva playlist', input: name, ok: 'Crear' });
+      if (!n) return;
+      const r = await api('/api/music/playlists', json('POST', { name: n })).catch(() => null);
+      if (!r?.ok) return toast(r ? await r.text() : OFFLINE, { kind: 'warn' });
+      const p = await r.json();
+      if (await send(p)) go('musica', `playlist/${p.id}`);
+    } },
+    ...playlists.filter((p) => editable(p) && p.id !== except).map((p) => ({ icon: 'music', label: p.name, run: () => send(p) })),
   ]);
 }
 
@@ -322,6 +348,12 @@ export function cover(path, { round = false, small = false, glyph = 'music' } = 
   return el('div', { className: `cover${round ? ' round' : ''}${small ? ' small' : ''}`, style: '--tc: var(--t-audio)' },
     icon(glyph), path != null && lazyImg(thumbUrl('musica', path)));
 }
+// playlistCover: su carátula propia si subió una; si no, la del álbum de su primera canción. p: { id, art, tracks (cuántas), cover }.
+export function playlistCover(p, opts) {
+  const c = cover(!p.art && p.tracks ? p.cover : null, opts);
+  if (p.art) c.append(lazyImg(`/api/music/playlists/${p.id}/cover?v=${p.art}`));
+  return c;
+}
 const likedCover = (small) => el('div', { className: `cover liked${small ? ' small' : ''}` }, icon('heart'));
 export const downloadsCover = (small) => el('div', { className: `cover downloads${small ? ' small' : ''}` }, icon('download'));
 
@@ -329,10 +361,13 @@ export const downloadsCover = (small) => el('div', { className: `cover downloads
 export const item = {
   downloads: () => ({ href: href('musica', 'descargas'), name: 'Canciones descargadas', sub: joinText('Playlist', plural(offline.count(), 'canción', 'canciones')), when: Infinity, art: downloadsCover }),
   liked: () => ({ href: href('musica', 'gustan'), name: 'Canciones que te gustan', sub: joinText('Playlist', plural(liked.size, 'canción', 'canciones')), when: Infinity, art: likedCover }),
-  playlist: (p) => ({ href: href('musica', `playlist/${p.id}`), name: p.name, sub: joinText('Playlist', plural(p.tracks, 'canción', 'canciones')), when: p.updated,
-    art: (small) => cover(p.tracks ? p.cover : null, { small }) }),
-  album: (a) => ({ href: href('musica', `album/${a.path}`), name: a.name, sub: joinText('Álbum', a.artist), when: Math.max(a.played, a.saved), art: (small) => cover(a.path, { small }) }),
-  artist: (a) => ({ href: href('musica', `artista/${a.path}`), name: a.name, sub: 'Artista', when: Math.max(a.played, a.saved), round: true,
+  playlist: (p) => ({ key: `playlist/${p.id}`, href: href('musica', `playlist/${p.id}`), name: p.name, sub: joinText('Playlist', p.mine === false && p.owner, plural(p.tracks, 'canción', 'canciones')), when: p.updated,
+    art: (small) => playlistCover(p, { small }) }),
+  // Carpeta de playlists: solo existe mientras tenga alguna.
+  folder: (name, pls) => ({ key: `carpeta/${name}`, href: href('musica', `carpeta/${name}`), name, sub: joinText('Carpeta', plural(pls.length, 'playlist', 'playlists')),
+    when: Math.max(...pls.map((p) => p.updated)), art: (small) => cover(null, { small, glyph: 'library' }) }),
+  album: (a) => ({ key: `album/${a.path}`, href: href('musica', `album/${a.path}`), name: a.name, sub: joinText('Álbum', a.artist), when: Math.max(a.played, a.saved), art: (small) => cover(a.path, { small }) }),
+  artist: (a) => ({ key: `artista/${a.path}`, href: href('musica', `artista/${a.path}`), name: a.name, sub: 'Artista', when: Math.max(a.played, a.saved), round: true,
     art: (small) => cover(a.path, { small, round: true, glyph: 'user' }) }),
 };
 export const card = (it, sub = it.sub) => el('a', { className: `card${it.round ? ' center' : ''}`, href: it.href },
@@ -343,26 +378,47 @@ export const libRow = (it) => el('a', { className: 'row', href: it.href }, it.ar
 // Barra lateral de escritorio: lo mismo que Tu biblioteca sin filtro.
 function paintSide() {
   if (!lib) return;
-  $('#side-list').replaceChildren(...libItems(lib).map((it) => el('li', {}, libRow(it))));
+  $('#side-list').replaceChildren(...libItems(lib).map((it) => el('li', {}, pinnable(libRow(it), it))));
+}
+// pinnable: mantener presionado (o clic derecho) algo de Tu biblioteca lo fija arriba o lo suelta.
+export function pinnable(node, it) {
+  if (!it.key || offline.active) return node;
+  holdMenu(node, () => {
+    const on = !!lib?.pins?.[it.key];
+    menu(node, `Acciones de ${it.name}`, [{ icon: on ? 'x' : 'up', label: on ? 'Desfijar' : 'Fijar arriba', run: async () => {
+      const r = await api(`/api/music/saved?kind=pin&path=${encodeURIComponent(it.key)}`, { method: on ? 'DELETE' : 'PUT' }).catch(() => null);
+      if (!r?.ok) return toast(r ? 'No se pudo cambiar Tu biblioteca.' : OFFLINE, { kind: 'warn' });
+      await library().catch(() => {});
+      if (route().path === 'biblioteca') render();
+    } }]);
+  });
+  return node;
 }
 // libItems arma Tu biblioteca: me gusta, playlists, artistas que sigues y álbumes guardados, como en
 // Spotify; el resto de la música compartida está en Inicio y Buscar. show = 'playlists' | 'artists' | 'albums' o vacío.
 export function libItems(d, { show = '', recent = true } = {}) {
   const pick = (k) => !show || show === k;
-  const items = [...(pick('playlists') ? d.playlists.map(item.playlist) : []), ...(pick('artists') ? d.artists.filter((a) => a.saved).map(item.artist) : []),
+  // Las playlists que están en una carpeta salen dentro de ella.
+  const folders = new Map();
+  for (const p of d.playlists) if (p.folder) folders.set(p.folder, [...(folders.get(p.folder) || []), p]);
+  const items = [...(pick('playlists') ? [...d.playlists.filter((p) => !p.folder).map(item.playlist), ...[...folders].map(([name, pls]) => item.folder(name, pls))] : []),
+    ...(pick('artists') ? d.artists.filter((a) => a.saved).map(item.artist) : []),
     ...(pick('albums') ? d.albums.filter((a) => a.saved).map(item.album) : [])];
-  items.sort(recent ? (a, b) => b.when - a.when : (a, b) => a.name.localeCompare(b.name, 'es'));
+  const pins = d.pins || {}; // lo fijado va primero, en el orden elegido
+  const by = recent ? (a, b) => b.when - a.when : (a, b) => a.name.localeCompare(b.name, 'es');
+  items.sort((a, b) => !!pins[b.key] - !!pins[a.key] || by(a, b));
+  for (const it of items) if (pins[it.key]) it.sub = joinText('Fijado', it.sub);
   if (pick('playlists')) items.unshift(item.liked()); // siempre fija arriba
   // Lo que hay en este celular, antes que todo: sin conexión es lo único que se puede oír.
   if (pick('playlists') && offline.active) items.unshift(item.downloads());
   return items;
 }
 
-// saveButton guarda un álbum (+) o sigue a un artista (Seguir) en Tu biblioteca. x es la respuesta de
-// /api/music/album o /artist: trae path, name y saved (ms, 0 = no guardado).
+// saveButton guarda un álbum o la playlist de otra cuenta (+) o sigue a un artista (Seguir) en Tu biblioteca.
+// x trae path (carpeta, o id de la playlist), name y saved (ms, 0 = no guardado).
 export function saveButton(kind, x) {
   if (offline.active) return null; // guardar, seguir, me gusta y editar playlists necesitan conexión
-  const album = kind === 'album';
+  const album = kind !== 'artist';
   const b = el('button', { className: album ? 'icon-btn toggle' : 'btn secondary small' });
   const paint = () => {
     const on = x.saved > 0;
@@ -380,7 +436,7 @@ export function saveButton(kind, x) {
     x.saved = on ? Date.now() : 0;
     paint();
     toast(album ? (on ? 'Se guardó en Tu biblioteca.' : 'Se quitó de Tu biblioteca.') : (on ? `Ahora sigues a ${x.name}.` : `Dejaste de seguir a ${x.name}.`), { kind: 'ok' });
-    library().catch(() => {}); // repinta la barra lateral
+    await library().catch(() => {}); // repinta la barra lateral
   };
   paint();
   return b;

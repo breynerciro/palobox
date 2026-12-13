@@ -1,10 +1,18 @@
 package music
 
 // Playlists de cada usuario: las que arma en la app y las de Spotify que descargó spotDL.
+// Como en Spotify, nacen públicas: las demás cuentas las encuentran en Buscar, las oyen y las guardan en Tu
+// biblioteca (tabla saved, kind 'playlist', path = id), pero solo su dueño las cambia o las vuelve privadas.
+// Colaborativa (collab): quien la ve también le agrega, quita y reordena canciones; el nombre, la descripción, la
+// carátula y borrarla siguen siendo del dueño. Las carpetas (playlist_folder) son de cada quien, también para las guardadas.
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -24,13 +32,30 @@ type playlist struct {
 	Updated int64  `json:"updated"`
 	Tracks  int    `json:"tracks"`
 	Cover   string `json:"cover"` // carpeta del álbum de su primera pista
+	Owner   string `json:"owner"`
+	Mine    bool   `json:"mine"`
+	Public  bool   `json:"public"`
+	Collab  bool   `json:"collab"`
+	Descr   string `json:"descr"`
+	Art     int64  `json:"art"`    // ms; cuándo se subió su carátula propia, 0 = no tiene
+	Folder  string `json:"folder"` // carpeta donde la tiene este usuario, "" = suelta
 }
 
-func (l *Library) playlists(u httpx.User) ([]playlist, error) {
+// savedPlaylist dice si u guardó la playlist p (alias de la consulta) en Tu biblioteca.
+const savedPlaylist = `EXISTS(SELECT 1 FROM saved s WHERE s.user_id = ?1 AND s.kind = 'playlist' AND s.path = CAST(p.id AS TEXT))`
+
+// playlists devuelve las de u y las públicas de otros que guardó; con all, todas las públicas con canciones (Buscar).
+func (l *Library) playlists(u httpx.User, all bool) ([]playlist, error) {
+	others := `p.public AND ` + savedPlaylist
+	if all {
+		others = `p.public AND EXISTS(SELECT 1 FROM playlist_tracks e WHERE e.playlist_id = p.id)`
+	}
 	rows, err := l.DB.Query(`SELECT p.id, p.name, p.updated, COUNT(t.path),
-		COALESCE((SELECT x.album_dir FROM playlist_tracks f JOIN tracks x ON x.path = f.path WHERE f.playlist_id = p.id ORDER BY f.pos LIMIT 1), '')
-		FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id LEFT JOIN tracks t ON t.path = pt.path
-		WHERE p.user_id = ? GROUP BY p.id ORDER BY p.updated DESC, p.id DESC`, u.ID)
+		COALESCE((SELECT x.album_dir FROM playlist_tracks f JOIN tracks x ON x.path = f.path WHERE f.playlist_id = p.id ORDER BY f.pos LIMIT 1), ''),
+		COALESCE(o.name, ''), p.user_id = ?1, p.public, p.collab, p.descr, p.art,
+		COALESCE((SELECT folder FROM playlist_folder WHERE user_id = ?1 AND playlist_id = p.id), '')
+		FROM playlists p LEFT JOIN users o ON o.id = p.user_id LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id LEFT JOIN tracks t ON t.path = pt.path
+		WHERE p.user_id = ?1 OR (`+others+`) GROUP BY p.id ORDER BY p.user_id = ?1 DESC, p.updated DESC, p.id DESC`, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -38,17 +63,12 @@ func (l *Library) playlists(u httpx.User) ([]playlist, error) {
 	out := []playlist{}
 	for rows.Next() {
 		var p playlist
-		if err := rows.Scan(&p.ID, &p.Name, &p.Updated, &p.Tracks, &p.Cover); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Updated, &p.Tracks, &p.Cover, &p.Owner, &p.Mine, &p.Public, &p.Collab, &p.Descr, &p.Art, &p.Folder); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
-}
-
-func playlistName(w http.ResponseWriter, r *http.Request) (string, error) {
-	name, _, err := playlistInput(w, r)
-	return name, err
 }
 
 // playlistInput lee el nombre y, al crear, las canciones con las que nace (las de una playlist por descripción).
@@ -74,6 +94,20 @@ func (l *Library) ownPlaylist(r *http.Request, u httpx.User) (int64, error) {
 		return 0, fs.ErrNotExist
 	}
 	return id, l.DB.QueryRow(`SELECT id FROM playlists WHERE id = ? AND user_id = ?`, id, u.ID).Scan(&id)
+}
+
+// editPlaylist es ownPlaylist más las colaborativas públicas de otros: para agregar, quitar y reordenar canciones.
+func (l *Library) editPlaylist(r *http.Request, u httpx.User) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return 0, fs.ErrNotExist
+	}
+	return id, l.DB.QueryRow(`SELECT id FROM playlists WHERE id = ? AND (user_id = ? OR (public AND collab))`, id, u.ID).Scan(&id)
+}
+
+// seePlaylist: la propia o una pública de otra cuenta; una privada ajena no existe (404).
+func (l *Library) seePlaylist(r *http.Request, u httpx.User) (id, art int64, err error) {
+	return id, art, l.DB.QueryRow(`SELECT id, art FROM playlists WHERE CAST(id AS TEXT) = ? AND (user_id = ? OR public)`, r.PathValue("id"), u.ID).Scan(&id, &art)
 }
 
 func (l *Library) touchPlaylist(id int64) {
@@ -218,32 +252,158 @@ func (l *Library) PlaylistCreate(w http.ResponseWriter, r *http.Request, u httpx
 }
 
 func (l *Library) PlaylistGet(w http.ResponseWriter, r *http.Request, u httpx.User) error {
-	id, err := l.ownPlaylist(r, u)
-	if err != nil {
+	// La propia o una pública de otra cuenta; una privada ajena no existe (404).
+	var p playlist
+	var saved int64
+	if err := l.DB.QueryRow(`SELECT p.id, p.name, COALESCE(o.name, ''), p.user_id = ?1, p.public, p.collab, p.descr, p.art,
+		COALESCE((SELECT folder FROM playlist_folder WHERE user_id = ?1 AND playlist_id = p.id), ''),
+		COALESCE((SELECT s.at FROM saved s WHERE s.user_id = ?1 AND s.kind = 'playlist' AND s.path = CAST(p.id AS TEXT)), 0)
+		FROM playlists p LEFT JOIN users o ON o.id = p.user_id WHERE p.id = ?2 AND (p.user_id = ?1 OR p.public)`, u.ID, r.PathValue("id")).
+		Scan(&p.ID, &p.Name, &p.Owner, &p.Mine, &p.Public, &p.Collab, &p.Descr, &p.Art, &p.Folder, &saved); err != nil {
 		return err
 	}
 	l.fresh()
-	var name string
-	if err := l.DB.QueryRow(`SELECT name FROM playlists WHERE id = ?`, id).Scan(&name); err != nil {
-		return err
-	}
-	ts, err := l.tracks(`JOIN playlist_tracks pt ON pt.path = t.path WHERE pt.playlist_id = ? ORDER BY pt.pos, pt.rowid`, id)
+	ts, err := l.tracks(`JOIN playlist_tracks pt ON pt.path = t.path WHERE pt.playlist_id = ? ORDER BY pt.pos, pt.rowid`, p.ID)
 	if err != nil {
 		return err
 	}
-	return httpx.WriteJSON(w, 200, map[string]any{"id": id, "name": name, "tracks": ts})
+	return httpx.WriteJSON(w, 200, map[string]any{"id": p.ID, "name": p.Name, "owner": p.Owner, "mine": p.Mine, "public": p.Public, "collab": p.Collab,
+		"descr": p.Descr, "art": p.Art, "folder": p.Folder, "saved": saved, "tracks": ts})
 }
 
-func (l *Library) PlaylistRename(w http.ResponseWriter, r *http.Request, u httpx.User) error {
+// PlaylistEdit cambia lo que llegue: nombre, descripción, pública o privada, colaborativa. Privada, quienes la
+// guardaron dejan de verla; si vuelve a ser pública, les reaparece.
+func (l *Library) PlaylistEdit(w http.ResponseWriter, r *http.Request, u httpx.User) error {
 	id, err := l.ownPlaylist(r, u)
 	if err != nil {
 		return err
 	}
-	name, err := playlistName(w, r)
+	var in struct {
+		Name, Descr    *string
+		Public, Collab *bool
+	}
+	if err := httpx.ReadJSON(w, r, &in); err != nil {
+		return err
+	}
+	set := func(col string, v any) {
+		if err == nil {
+			_, err = l.DB.Exec(`UPDATE playlists SET `+col+` = ? WHERE id = ?`, v, id)
+		}
+	}
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" || len(name) > 100 {
+			return httpx.Error(400, "Escribe un nombre de hasta 100 caracteres.")
+		}
+		set("name", name)
+		set("updated", time.Now().UnixMilli())
+	}
+	if in.Descr != nil {
+		d := strings.TrimSpace(*in.Descr)
+		if len(d) > 300 {
+			return httpx.Error(400, "La descripción admite hasta 300 caracteres.")
+		}
+		set("descr", d)
+	}
+	if in.Public != nil {
+		set("public", *in.Public)
+	}
+	if in.Collab != nil {
+		set("collab", *in.Collab)
+	}
+	return err
+}
+
+// Carátula propia: la imagen subida queda en .palobox/covers/<id> y se sirve como miniatura, igual que las demás.
+
+func (l *Library) coverFile(id int64) string {
+	return filepath.Join(l.Data, ".palobox", "covers", strconv.FormatInt(id, 10))
+}
+
+// coverThumb es la miniatura de la carátula de id subida en art, hecha desde src (la primera vez).
+func (l *Library) coverThumb(id, art int64, src string) (string, error) {
+	sum := sha256.Sum256(fmt.Appendf(nil, "playlist|%d|%d", id, art))
+	return l.Thumbs.Get(hex.EncodeToString(sum[:]), src, "image", "t")
+}
+
+func (l *Library) PlaylistCoverPut(w http.ResponseWriter, r *http.Request, u httpx.User) error {
+	id, err := l.ownPlaylist(r, u)
 	if err != nil {
 		return err
 	}
-	_, err = l.DB.Exec(`UPDATE playlists SET name = ?, updated = ? WHERE id = ?`, name, time.Now().UnixMilli(), id)
+	img, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+	if err != nil {
+		return httpx.Error(400, "La imagen pesa más de 8 MB.")
+	}
+	if err := os.MkdirAll(filepath.Dir(l.coverFile(id)), 0o755); err != nil {
+		return err
+	}
+	// Aparte hasta saber que es una imagen: una que no sirve no le quita a la playlist la carátula que tenía.
+	tmp := l.coverFile(id) + ".new"
+	defer os.Remove(tmp)
+	if err := os.WriteFile(tmp, img, 0o644); err != nil {
+		return err
+	}
+	art := time.Now().UnixMilli()
+	if _, err := l.coverThumb(id, art, tmp); err != nil {
+		return httpx.Error(400, "No se pudo leer la imagen. Prueba con un JPG o PNG.")
+	}
+	if err := os.Rename(tmp, l.coverFile(id)); err != nil {
+		return err
+	}
+	if _, err := l.DB.Exec(`UPDATE playlists SET art = ? WHERE id = ?`, art, id); err != nil {
+		return err
+	}
+	return httpx.WriteJSON(w, 200, map[string]any{"art": art})
+}
+
+func (l *Library) PlaylistCoverDelete(w http.ResponseWriter, r *http.Request, u httpx.User) error {
+	id, err := l.ownPlaylist(r, u)
+	if err != nil {
+		return err
+	}
+	os.Remove(l.coverFile(id))
+	_, err = l.DB.Exec(`UPDATE playlists SET art = 0 WHERE id = ?`, id)
+	return err
+}
+
+func (l *Library) PlaylistCover(w http.ResponseWriter, r *http.Request, u httpx.User) error {
+	id, art, err := l.seePlaylist(r, u)
+	if err != nil {
+		return err
+	}
+	if art == 0 {
+		return fs.ErrNotExist
+	}
+	dst, err := l.coverThumb(id, art, l.coverFile(id))
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable") // la dirección lleva ?v=art
+	http.ServeFile(w, r, dst)
+	return nil
+}
+
+// PlaylistFolder pone la playlist (propia o guardada) en una carpeta de este usuario; "" la saca. Una carpeta
+// existe mientras tenga playlists.
+func (l *Library) PlaylistFolder(w http.ResponseWriter, r *http.Request, u httpx.User) error {
+	id, _, err := l.seePlaylist(r, u)
+	if err != nil {
+		return err
+	}
+	var in struct{ Folder string }
+	if err := httpx.ReadJSON(w, r, &in); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(in.Folder)
+	if len(name) > 100 || strings.Contains(name, "/") { // la carpeta va en la ruta de la interfaz (#/musica/carpeta/nombre)
+		return httpx.Error(400, "Escribe un nombre de hasta 100 caracteres, sin «/».")
+	}
+	if name == "" {
+		_, err = l.DB.Exec(`DELETE FROM playlist_folder WHERE user_id = ? AND playlist_id = ?`, u.ID, id)
+	} else {
+		_, err = l.DB.Exec(`INSERT OR REPLACE INTO playlist_folder(user_id, playlist_id, folder) VALUES(?, ?, ?)`, u.ID, id, name)
+	}
 	return err
 }
 
@@ -255,35 +415,67 @@ func (l *Library) PlaylistDelete(w http.ResponseWriter, r *http.Request, u httpx
 	if _, err := l.DB.Exec(`DELETE FROM playlist_tracks WHERE playlist_id = ?`, id); err != nil {
 		return err
 	}
+	// SQLite reutiliza los id: sin esto, quien la guardó vería después la playlist nueva que herede el número.
+	if _, err := l.DB.Exec(`DELETE FROM saved WHERE kind = 'playlist' AND path = ?`, strconv.FormatInt(id, 10)); err != nil {
+		return err
+	}
+	if _, err := l.DB.Exec(`DELETE FROM playlist_folder WHERE playlist_id = ?`, id); err != nil {
+		return err
+	}
+	os.Remove(l.coverFile(id))
 	_, err = l.DB.Exec(`DELETE FROM playlists WHERE id = ?`, id)
 	return err
 }
 
+// PlaylistAdd agrega al final una canción (path) o varias (paths: copiar otra playlist); de las varias solo entran
+// las del índice, y las que ya estaban se saltan.
 func (l *Library) PlaylistAdd(w http.ResponseWriter, r *http.Request, u httpx.User) error {
-	id, err := l.ownPlaylist(r, u)
+	id, err := l.editPlaylist(r, u)
 	if err != nil {
 		return err
 	}
-	var in struct{ Path string }
-	if err := httpx.ReadJSON(w, r, &in); err != nil {
-		return err
+	var in struct {
+		Path  string
+		Paths []string
 	}
-	rel, err := l.musicRel(in.Path)
+	// 1 MiB, como el orden: una playlist grande no cabe en los 64 KB de ReadJSON.
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in) != nil {
+		return httpx.Error(400, "petición inválida")
+	}
+	known := `FROM tracks WHERE path = ?2`
+	if in.Paths == nil {
+		rel, err := l.musicRel(in.Path)
+		if err != nil {
+			return err
+		}
+		in.Paths, known = []string{rel}, `WHERE ?2 <> ''` // ya validada contra el disco: entra aunque aún no esté en el índice
+	}
+	tx, err := l.DB.Begin()
 	if err != nil {
 		return err
 	}
-	res, err := l.DB.Exec(`INSERT OR IGNORE INTO playlist_tracks(playlist_id, path, pos)
-		VALUES(?, ?, (SELECT COALESCE(MAX(pos), -1) + 1 FROM playlist_tracks WHERE playlist_id = ?))`, id, rel, id)
-	if err != nil {
+	defer tx.Rollback()
+	var n int64
+	for _, p := range in.Paths {
+		res, err := tx.Exec(`INSERT OR IGNORE INTO playlist_tracks(playlist_id, path, pos)
+			SELECT ?1, ?2, (SELECT COALESCE(MAX(pos), -1) + 1 FROM playlist_tracks WHERE playlist_id = ?1) `+known, id, p)
+		if err != nil {
+			return err
+		}
+		k, _ := res.RowsAffected()
+		n += k
+	}
+	if _, err := tx.Exec(`UPDATE playlists SET updated = ? WHERE id = ?`, time.Now().UnixMilli(), id); err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	l.touchPlaylist(id)
-	return httpx.WriteJSON(w, 200, map[string]any{"added": n == 1}) // false: ya estaba en la playlist
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return httpx.WriteJSON(w, 200, map[string]any{"added": n > 0, "count": n}) // added false: ya estaba en la playlist
 }
 
 func (l *Library) PlaylistRemove(w http.ResponseWriter, r *http.Request, u httpx.User) error {
-	id, err := l.ownPlaylist(r, u)
+	id, err := l.editPlaylist(r, u)
 	if err != nil {
 		return err
 	}
@@ -294,7 +486,7 @@ func (l *Library) PlaylistRemove(w http.ResponseWriter, r *http.Request, u httpx
 
 // playlistOrder deja las pistas en el orden recibido; todas deben estar ya en la playlist.
 func (l *Library) PlaylistOrder(w http.ResponseWriter, r *http.Request, u httpx.User) error {
-	id, err := l.ownPlaylist(r, u)
+	id, err := l.editPlaylist(r, u)
 	if err != nil {
 		return err
 	}
