@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -48,52 +49,78 @@ func (l *Library) Lyrics(w http.ResponseWriter, r *http.Request, u httpx.User) e
 	return httpx.WriteJSON(w, 200, map[string]string{"synced": synced, "plain": plain})
 }
 
-// fetchLyrics busca la canción en LRCLIB y escoge la versión de la misma duración (la sincronizada de otra versión
-// iría corrida); si ninguna coincide, solo el texto de la primera.
+// decor son los adornos del título que LRCLIB no suele traer: «(feat. X)», «[Remastered 2011]», «- Radio Edit», «ft. X».
+var decor = regexp.MustCompile(`(?i)\s*[\(\[][^\)\]]*\b(feat|ft|featuring|with|con|remaster(ed|izado)?|version|versión|edit|live|en vivo|bonus|deluxe|explicit)\b[^\)\]]*[\)\]]|\s+-\s+[^-]*\b(remaster(ed|izado)?|version|versión|edit|live|en vivo)\b.*$|\s+\b(feat|ft|featuring)\b\.?\s.*$`)
+
+type lrcHit struct {
+	Duration                  float64
+	SyncedLyrics, PlainLyrics string
+}
+
+// fetchLyrics busca la canción en LRCLIB y escoge la versión de duración más parecida (la sincronizada de otra
+// versión iría corrida); si ninguna coincide, solo el texto de la primera. Si con el título tal cual no sale nada,
+// se busca otra vez sin sus adornos.
 func (l *Library) fetchLyrics(ctx context.Context, t track) (synced, plain string, err error) {
-	base := l.LyricsURL
-	if base == "" {
-		base = "https://lrclib.net"
-	}
 	artist := t.ArtistPath // la carpeta: la etiqueta trae a los invitados («A/B/C»)
 	if artist == "" {
 		artist = t.Artist
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", base+"/api/search?"+url.Values{"track_name": {t.Title}, "artist_name": {artist}}.Encode(), nil)
+	titles := []string{t.Title}
+	if c := strings.TrimSpace(decor.ReplaceAllString(t.Title, "")); c != "" && c != t.Title {
+		titles = append(titles, c)
+	}
+	for _, title := range titles {
+		found, err := l.lrclib(ctx, title, artist)
+		if err != nil {
+			return "", "", err
+		}
+		best := math.Inf(1)
+		for _, f := range found {
+			d := math.Abs(f.Duration - t.Dur)
+			if t.Dur > 0 && d > 3 {
+				continue
+			}
+			if f.SyncedLyrics != "" && d < best { // la sincronizada más cercana gana; si no hay, el texto de la primera que coincida
+				best, synced = d, f.SyncedLyrics
+				if p := strings.TrimSpace(f.PlainLyrics); p != "" {
+					plain = p
+				}
+			}
+			if plain == "" {
+				plain = strings.TrimSpace(f.PlainLyrics)
+			}
+		}
+		if plain == "" && len(found) > 0 {
+			plain = strings.TrimSpace(found[0].PlainLyrics)
+		}
+		if synced != "" || plain != "" {
+			break
+		}
+	}
+	return synced, plain, nil
+}
+
+func (l *Library) lrclib(ctx context.Context, title, artist string) ([]lrcHit, error) {
+	base := l.LyricsURL
+	if base == "" {
+		base = "https://lrclib.net"
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", base+"/api/search?"+url.Values{"track_name": {title}, "artist_name": {artist}}.Encode(), nil)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", "music-player/1.0")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return "", "", fmt.Errorf("lrclib: %s", res.Status)
+		return nil, fmt.Errorf("lrclib: %s", res.Status)
 	}
-	var found []struct {
-		Duration                  float64
-		SyncedLyrics, PlainLyrics string
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(nil, res.Body, 4<<20)).Decode(&found); err != nil {
-		return "", "", err
-	}
-	for _, f := range found {
-		if t.Dur > 0 && math.Abs(f.Duration-t.Dur) > 3 {
-			continue
-		}
-		if f.SyncedLyrics != "" { // la primera sincronizada gana; si no hay, el texto de la primera que coincida
-			return f.SyncedLyrics, f.PlainLyrics, nil
-		}
-		if plain == "" {
-			plain = f.PlainLyrics
-		}
-	}
-	if plain == "" && len(found) > 0 {
-		plain = found[0].PlainLyrics
-	}
-	return "", strings.TrimSpace(plain), nil
+	var found []lrcHit
+	err = json.NewDecoder(http.MaxBytesReader(nil, res.Body, 4<<20)).Decode(&found)
+	return found, err
 }

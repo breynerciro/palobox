@@ -372,3 +372,28 @@ func TestAddToFullQueue(t *testing.T) {
 		t.Fatalf("sin escuchadas: %d pistas, tras la actual %s", len(room.queue), room.queue[room.pos+2].Path)
 	}
 }
+
+// Temporizador de apagado: la sala se pausa sola a la hora pedida o al terminar la pista, y de la siguiente no
+// sale ni un byte (un teléfono bloqueado solo se calla cuando se le acaba lo recibido).
+func TestSleepTimer(t *testing.T) {
+	h := &Hub{}
+	room, _, got := streamHub(t, h, []music.Track{{Path: "a.mp3", Dur: 0.6}, {Path: "b.mp3", Dur: 5}}, 0, "")
+	if v := cmdView(t, h, `{"device":"anatelefono","op":"sleep","end":true}`); !v.Room.SleepEnd {
+		t.Fatal("la foto no trae el temporizador")
+	}
+	waitRoom(t, h, func() bool { return room.pos == 1 && !room.playing && !room.sleepEnd })
+	if bytes.ContainsRune(got(), 'b') {
+		t.Fatal("se mandó audio de la pista siguiente")
+	}
+	cmdView(t, h, `{"device":"anatelefono","op":"play"}`)
+	if v := cmdView(t, h, `{"device":"anatelefono","op":"sleep","at":0.2}`); v.Room.Sleep == 0 {
+		t.Fatal("la foto no trae la hora del temporizador")
+	}
+	waitRoom(t, h, func() bool { return !room.playing && room.sleepAt.IsZero() && room.pos == 1 })
+	if v := cmdView(t, h, `{"device":"anatelefono","op":"sleep","at":60}`); v.Room.Sleep == 0 {
+		t.Fatal("no se armó")
+	}
+	if v := cmdView(t, h, `{"device":"anatelefono","op":"sleep"}`); v.Room.Sleep != 0 || v.Room.SleepEnd {
+		t.Fatal("no se apagó")
+	}
+}

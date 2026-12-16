@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"palobox/internal/httpx"
 )
 
 type client struct {
@@ -314,5 +317,21 @@ func TestAdminControl(t *testing.T) {
 	}
 	if _, m, _ := ana.do("GET", "/api/admin/spotdl", nil); m["enabled"] != false {
 		t.Fatalf("sin servicio de descargas: %v", m)
+	}
+}
+
+// El registro de reproducción exige sesión y queda en una sola línea del log, aunque el cliente mande saltos.
+func TestDiag(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	h := (&app{}).diag
+	w := httptest.NewRecorder()
+	body := "{\"why\":\"corte\\nfalso\",\"steps\":[[1,\n\"abrir\"]]}"
+	if err := h(w, httptest.NewRequest("POST", "/api/diag", strings.NewReader(body)), httpx.User{Name: "ana"}); err != nil || w.Code != 204 {
+		t.Fatal(err, w.Code)
+	}
+	if out := buf.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, `diag: ana: "corte\nfalso" [[1,"abrir"]]`) {
+		t.Fatalf("log: %q", out)
 	}
 }

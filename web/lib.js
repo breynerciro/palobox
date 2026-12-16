@@ -31,6 +31,20 @@ export function icon(name, cls) {
 }
 export const setIcon = (btn, name) => btn.querySelector('use').setAttribute('href', '#i-' + name);
 
+// Registro de reproducción: los últimos pasos del reproductor, en memoria. Cuando algo falla (report) se mandan al
+// servidor, que los deja en su log: así un corte en el celular de otra persona deja evidencia.
+const steps = [];
+let reported = 0;
+export function note(what, data) {
+  steps.push([Date.now(), what, data]);
+  if (steps.length > 200) steps.shift();
+}
+export function report(why) {
+  note('report', why);
+  if (Date.now() - reported < 60000) return; // un fallo en bucle no inunda el servidor
+  reported = Date.now();
+  fetch('/api/diag', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ why, steps: steps.slice(-80) }) }).catch(() => {});
+}
 export const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export function size(n) {

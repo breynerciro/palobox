@@ -1,6 +1,6 @@
 // Reproductor de música: cola, aleatorio, repetir y la barra que sigue sonando al cambiar de sección.
 import { tv } from './tv.js';
-import { $, icon, setIcon, json, joinText, lazyImg, toast, clock, menu, coverColor } from './lib.js';
+import { $, icon, setIcon, json, joinText, lazyImg, toast, clock, menu, coverColor, note, report } from './lib.js';
 import { thumbUrl, go } from './nav.js';
 import { api } from './session.js';
 import { ensureLib, markLikes, toggleLike, liked, pickPlaylist } from './music.js';
@@ -67,6 +67,7 @@ const halt = () => { ownPause = Date.now(); audio.pause(); }; // toda pausa de l
 // Si la otra app se quedó con el sonido del todo (un video, otra app de música), el navegador no reanuda solo ni avisa
 // cuándo terminó: la música vuelve al regresar a PaloBox. No antes: reanudar a ciegas sería volver a pelear el sonido.
 document.addEventListener('visibilitychange', () => {
+  note('vista', document.visibilityState);
   if (held && document.visibilityState === 'visible' && audio.paused && streaming() && !room.playing) toggle();
 });
 
@@ -291,6 +292,7 @@ function hop(stuck = false) {
     if (t >= b.start(k) && t < b.end(k)) {
       if (!stuck && audio.readyState >= 3) return; // suena normal
       const left = b.end(k) - t;
+      if (stuck) note('trabado', [t, left]);
       if (left < 0.3 && k + 1 < b.length && b.start(k + 1) - b.end(k) < 0.5) audio.currentTime = b.start(k + 1);
       else if (stuck && left > 1) audio.currentTime = t + 0.05; // hay audio por delante y no avanza: un empujón
       return;
@@ -338,7 +340,7 @@ function deckTick() {
   for (const s of seeks) setSeek(s, len ? at / len : 0);
   paintTimes(at, len);
 }
-const warnPlay = (e) => console.warn('El navegador no dejó reproducir:', e?.name, e?.message);
+const warnPlay = (e) => { note('play-no', e?.name); console.warn('El navegador no dejó reproducir:', e?.name, e?.message); };
 // Posición en la pantalla de bloqueo y la notificación; sin esto Android puede dar la sesión por inactiva.
 function positionState() {
   const total = dur();
@@ -577,10 +579,21 @@ $('#np-more').onclick = () => {
     { icon: 'queue', label: 'Abrir la cola', run: openQueue },
     !offline.active && { icon: 'list', label: 'Ver letra', run: () => openLyrics(t) }, // sin conexión no hay de dónde traerla
     !offline.active && { icon: 'cast', label: 'Dispositivos y jam', run: () => { toNormal(); $('#jam').showModal(); paintJam(); } },
+    room && { icon: 'pause', label: room.sleepEnd ? 'Temporizador: al terminar la canción' : room.sleep ? `Temporizador: quedan ${Math.max(1, Math.round((room.sleep - Date.now() - offset) / 60000))} min` : 'Temporizador de apagado', run: sleepMenu },
     { icon: 'disc', label: 'Ir al álbum', run: () => leave(`album/${t.albumPath}`) },
     t.artistPath && { icon: 'user', label: 'Ir al artista', run: () => leave(`artista/${t.artistPath}`) },
   ]);
 };
+// Temporizador de apagado: lo cumple el servidor (jam.go), así sirve también con el teléfono bloqueado.
+// shortcut: sin conexión (audio unido) no hay temporizador; haría falta uno local si se pide.
+function sleepMenu() {
+  const set = (data, msg) => jam.send('sleep', data).then((ok) => ok && toast(msg, { kind: 'ok' }));
+  menu($('#np-more'), 'Temporizador de apagado', [
+    ...[15, 30, 45, 60].map((m) => ({ icon: 'pause', label: `En ${m} minutos`, run: () => set({ at: m * 60 }, `La música se pausa en ${m} minutos.`) })),
+    { icon: 'skip', label: 'Al terminar esta canción', run: () => set({ end: true }, 'La música se pausa al terminar esta canción.') },
+    (room.sleep || room.sleepEnd) && { icon: 'x', label: 'Apagar el temporizador', run: () => set({}, 'Temporizador apagado.') },
+  ]);
+}
 // Atajo con el dedo: tocar el título lleva al álbum y tocar el artista, al artista (con teclado están en el menú de arriba).
 for (const [sel, path] of [['#np-title', (t) => `album/${t.albumPath}`], ['#np-sub', (t) => t.artistPath && `artista/${t.artistPath}`]]) {
   $(sel).onclick = () => { const t = queue[pos]; const p = t && path(t); if (p) { $('#np').close(); go('musica', p); } };
@@ -625,6 +638,7 @@ audio.onpause = () => {
   // Ni la app (ownPause) ni el final del audio ni un cambio de fuente (readyState 0): lo pausó el sistema.
   if (Date.now() - ownPause > 1000 && !audio.ended && audio.readyState > 0 && streaming() && room.playing) {
     held = true;
+    note('pausa del sistema');
     jam.send('pause');
   }
   syncPlayButton();
@@ -643,6 +657,7 @@ audio.onended = () => {
   streamLost(); // el flujo no termina con cada pista: si se acabó es que se cortó
 };
 audio.onerror = () => {
+  if (audio.getAttribute('src')) report(`audio ${deck ? 'descargado' : 'flujo'}: error ${audio.error?.code}`);
   if (deck) return void toast('No se pudo reproducir la música descargada. Vuelve a descargarla cuando tengas conexión.', { kind: 'warn', sticky: true });
   if (audio.getAttribute('src')) streamLost(); // quitar el audio a propósito también dispara este evento
 };
@@ -886,6 +901,7 @@ function applyJam(s) {
   devices = s.devices.map((d) => ({ ...d, me: !d.user && d.id === s.me })); // en un jam vienen también los de los demás (user)
   const was = room;
   room = s.room;
+  if (room?.pos !== was?.pos || room?.playing !== was?.playing) note('sala', room && [room.pos, room.playing, Math.round(room.at)]);
   skipMark = s.skip || null;
   here = !room || devices.some((d) => d.me && d.active);
   if (wakeNp && room?.playing && here) {
@@ -983,6 +999,7 @@ function syncStream(t) {
 // after: qué pista suena cuando termina la i, o -1 si la cola se acaba ahí. La misma regla que after() en jam.go.
 const after = (i) => (repeat === 2 ? i : i + 1 < queue.length ? i + 1 : repeat === 1 && queue.length ? 0 : -1);
 function openStream() {
+  note('abrir');
   audio.src = `/api/jam/stream?device=${jam.deviceId}&t=${Date.now()}`;
   audio.play().then(() => (warned = false)).catch(streamBlocked);
 }
@@ -992,6 +1009,7 @@ const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 // el cambio lo pidió el usuario (también desde la pantalla bloqueada), iOS lo deja cargar. La sala se adelanta
 // aquí para pintar ya la pista nueva; la foto del servidor dirá lo mismo.
 function streamDo(op, arg = {}) {
+  note('do', [op, arg.at ?? arg.index]);
   const from = room.pos;
   const p = op === 'next' ? (repeat && from + 1 >= queue.length ? 0 : from + 1) : op === 'prev' ? Math.max(0, from - 1) : op === 'jump' ? arg.index : from;
   const at = op === 'seek' ? Math.max(0, arg.at || 0) : 0;
@@ -1029,6 +1047,7 @@ async function skipBuffer(known) {
   // no lo dice, o no cuadra con lo que suena, se toma lo recibido hasta la respuesta, como antes.
   const got = edge();
   const exact = r?.cut >= audio.currentTime && r.cut < got + 15;
+  note('colchón', [known, r?.cut, got, audio.currentTime]);
   const from = exact ? r.cut : got;
   const started = Date.now();
   const stop = () => {
@@ -1067,6 +1086,7 @@ function streamLost() {
   stream = null;
   const again = Date.now() - lostAt < 8000;
   lostAt = Date.now();
+  if (room?.playing && here) report(`flujo cortado${again ? ' dos veces' : ''} (${document.visibilityState})`);
   if (!streaming() || !room.playing) return;
   if (again || document.visibilityState !== 'visible') return; // wake lo reabre al volver a la app
   syncRoom();

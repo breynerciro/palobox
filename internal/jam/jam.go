@@ -102,6 +102,10 @@ type jamRoom struct {
 	streams int       // flujos continuos abiertos (stream.go): mantienen viva la sala aunque no haya otra conexión
 	empty   time.Time // desde cuándo no hay nadie conectado
 	solo    time.Time // desde cuándo es una sala personal con menos de dos dispositivos
+	// Temporizador de apagado: la sala se pausa a la hora sleepAt, o cuando termine la pista que suena (sleepEnd).
+	// Lo cumple el servidor (Cmd «sleep» y advance): un teléfono bloqueado no puede pausarse solo.
+	sleepAt  time.Time
+	sleepEnd bool
 }
 
 func (r *jamRoom) dur() float64 {
@@ -178,18 +182,20 @@ type memberView struct {
 	Online bool   `json:"online"`
 }
 type roomView struct {
-	Code    string         `json:"code"`
-	Open    bool           `json:"open"`
-	Pos     int            `json:"pos"`
-	Playing bool           `json:"playing"`
-	At      float64        `json:"at"`
-	Stamp   int64          `json:"stamp"`
-	Qrev    int            `json:"qrev"`
-	Manual  int            `json:"manual"` // cuántas de las que siguen las agregó alguien a mano; el resto es la lista o sugerencias
-	Repeat  int            `json:"repeat"`
-	Queue   *[]music.Track `json:"queue,omitempty"` // solo cuando el dispositivo no tiene esta versión
-	Auto    []int          `json:"auto,omitempty"`  // puestos de Queue que son sugerencias (extend); viaja con ella
-	Members []memberView   `json:"members"`
+	Code     string         `json:"code"`
+	Open     bool           `json:"open"`
+	Pos      int            `json:"pos"`
+	Playing  bool           `json:"playing"`
+	At       float64        `json:"at"`
+	Stamp    int64          `json:"stamp"`
+	Qrev     int            `json:"qrev"`
+	Manual   int            `json:"manual"` // cuántas de las que siguen las agregó alguien a mano; el resto es la lista o sugerencias
+	Repeat   int            `json:"repeat"`
+	Sleep    int64          `json:"sleep,omitempty"`    // temporizador de apagado: cuándo se pausa (ms)
+	SleepEnd bool           `json:"sleepEnd,omitempty"` // …o al terminar la pista que suena
+	Queue    *[]music.Track `json:"queue,omitempty"`    // solo cuando el dispositivo no tiene esta versión
+	Auto     []int          `json:"auto,omitempty"`     // puestos de Queue que son sugerencias (extend); viaja con ella
+	Members  []memberView   `json:"members"`
 }
 type view struct {
 	Seq     int64        `json:"seq"`
@@ -246,7 +252,10 @@ func (h *Hub) snapshot(u *user, device string, have int) view {
 		return a.User+"\x00"+a.Name+a.ID < b.User+"\x00"+b.Name+b.ID
 	})
 	if r := u.room; r != nil {
-		rv := &roomView{Code: r.code, Open: r.open, Pos: r.pos, Playing: r.playing, At: r.cur(now), Stamp: now.UnixMilli(), Qrev: r.qrev, Manual: r.manual, Repeat: r.repeat}
+		rv := &roomView{Code: r.code, Open: r.open, Pos: r.pos, Playing: r.playing, At: r.cur(now), Stamp: now.UnixMilli(), Qrev: r.qrev, Manual: r.manual, Repeat: r.repeat, SleepEnd: r.sleepEnd}
+		if !r.sleepAt.IsZero() {
+			rv.Sleep = r.sleepAt.UnixMilli()
+		}
 		if have != r.qrev {
 			q := r.queue
 			if q == nil {
@@ -523,6 +532,11 @@ func (h *Hub) advance(r *jamRoom, ended bool) {
 		r.set(r.pos, 0, false)
 		return
 	}
+	stop := ended && r.sleepEnd // temporizador «al terminar la canción»: queda lista la siguiente, en pausa
+	if stop {
+		r.sleepAt, r.sleepEnd = time.Time{}, false
+	}
+	defer func() { r.playing = r.playing && !stop }()
 	if n > r.pos {
 		r.manual = max(0, r.manual-1)
 	} else if n < r.pos {
@@ -540,7 +554,7 @@ func (h *Hub) Cmd(w http.ResponseWriter, r *http.Request, hu httpx.User) error {
 		Pos, Index, Qrev, Repeat              int
 		Manual                                int
 		At                                    float64
-		Playing, Open, Next, Add              bool
+		Playing, Open, Next, Add, End         bool
 	}
 	// Una cola de 500 rutas no cabe en el límite de httpx.ReadJSON.
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in) != nil || !deviceRe.MatchString(in.Device) || len(in.Paths) > maxQueue {
@@ -633,6 +647,25 @@ func (h *Hub) Cmd(w http.ResponseWriter, r *http.Request, hu httpx.User) error {
 			switch in.Op {
 			case "open":
 				room.open, room.repeat = true, 0
+			case "sleep": // temporizador de apagado: at segundos desde ya, o end = al terminar la canción; sin ninguno se apaga
+				room.sleepAt, room.sleepEnd = time.Time{}, in.End
+				if in.At > 0 && !in.End {
+					d := time.Duration(min(in.At, 24*3600) * float64(time.Second))
+					at := now.Add(d)
+					room.sleepAt = at
+					time.AfterFunc(d, func() {
+						h.mu.Lock()
+						defer h.mu.Unlock()
+						if !room.sleepAt.Equal(at) { // se apagó o se cambió entretanto
+							return
+						}
+						room.sleepAt = time.Time{}
+						room.set(room.pos, room.cur(time.Now()), false) // el flujo lo ve en su siguiente tick y deja de mandar
+						for _, m := range room.members {
+							m.poke()
+						}
+					})
+				}
 			case "repeat":
 				if !room.open {
 					room.repeat = max(0, min(in.Repeat, 2))

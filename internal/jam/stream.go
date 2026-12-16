@@ -277,6 +277,7 @@ func (h *Hub) Stream(w http.ResponseWriter, r *http.Request, hu httpx.User) erro
 			idx, shift = idx-d, room.shift
 		}
 		want, after := room.queue[ti], room.after(idx, room.repeat)
+		stopEnd := room.sleepEnd
 		jumped := room.jumps != jumps
 		jumps = room.jumps
 		cur := room.cur(now) // para una pista sin duración en el índice, que solo se sabe terminada al acabarse su archivo
@@ -286,7 +287,7 @@ func (h *Hub) Stream(w http.ResponseWriter, r *http.Request, hu httpx.User) erro
 		// La que sigue (con repetir puede ser la misma o la primera de la cola): se reconoce porque volvió a empezar.
 		case !fresh && src != nil && ti == after && (ti != idx || tat < at) && dur-at+tat < leadS+streamSlip:
 			pump(dur - at + leadS) // lo que falte de la anterior, hasta que se acabe el archivo…
-			if gone {
+			if gone || stopEnd {   // temporizador «al terminar la canción»: de la siguiente no se manda nada
 				break
 			}
 			if !open(want, ti, 0) {

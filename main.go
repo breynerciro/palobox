@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -70,6 +71,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/me", auth(func(w http.ResponseWriter, r *http.Request, u httpx.User) error {
 		return httpx.WriteJSON(w, 200, map[string]any{"name": u.Name, "admin": u.Admin, "ai": a.music.Ask != nil})
 	}))
+	mux.HandleFunc("POST /api/diag", auth(a.diag))
 	mux.HandleFunc("GET /api/admin", zip(auth(a.admin.Stats)))
 	mux.HandleFunc("POST /api/admin/users", auth(a.admin.CreateUser))
 	mux.HandleFunc("POST /api/admin/users/{name}/invite", auth(a.admin.Invite))
@@ -217,4 +219,20 @@ func main() {
 	// Sin ReadTimeout ni WriteTimeout: el audio y los flujos del jam duran lo que dure la música.
 	srv := &http.Server{Addr: ":8080", Handler: a.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	log.Fatal(srv.ListenAndServe())
+}
+
+// diag recibe el registro de reproducción (web/lib.js, report): lo que el reproductor venía haciendo cuando algo
+// falló. Queda en el log del servidor: `docker compose logs palobox | grep diag:`.
+func (a *app) diag(w http.ResponseWriter, r *http.Request, u httpx.User) error {
+	var in struct {
+		Why   string
+		Steps []any
+	}
+	if err := httpx.ReadJSON(w, r, &in); err != nil { // tope de 64 KB
+		return err
+	}
+	steps, _ := json.Marshal(in.Steps) // vuelto a escribir: en una sola línea, sin saltos que falsifiquen el log
+	log.Printf("diag: %s: %q %s %q", u.Name, in.Why, steps, r.UserAgent())
+	w.WriteHeader(204)
+	return nil
 }
