@@ -86,7 +86,17 @@ func unified(g string) string {
 var kin = map[string][]string{
 	"urbano": {"rap", "reggae", "pop"}, "rap": {"urbano", "reggae"}, "reggae": {"urbano", "rap"},
 	"pop": {"urbano", "rock", "electronica"}, "rock": {"pop"}, "electronica": {"pop"},
-	"popular": {"regional", "tropical"}, "regional": {"popular"}, "tropical": {"popular"}, "cristiana": {"pop"},
+	"popular": {"tropical"}, "tropical": {"popular"}, "cristiana": {"pop"},
+}
+
+// familyOf es la familia de un género. El regional mexicano cuenta como música popular: en las playlists y
+// sesiones de PaloBox sus artistas coinciden 3 a 4 veces más de lo esperado, más que muchos géneros de una misma familia.
+func familyOf(g string) string {
+	f, _, _ := strings.Cut(g, "/")
+	if f == "regional" {
+		return "popular"
+	}
+	return f
 }
 
 // closeness dice qué tanto se parecen dos géneros: 2 el mismo (sin importar el idioma), 1,2 la misma familia,
@@ -96,8 +106,7 @@ func closeness(a, b string) float64 {
 		return 0
 	}
 	a, b = unified(a), unified(b)
-	fa, _, _ := strings.Cut(a, "/")
-	fb, _, _ := strings.Cut(b, "/")
+	fa, fb := familyOf(a), familyOf(b)
 	switch {
 	case a == b:
 		return 2
@@ -151,21 +160,27 @@ const unknownGenre = "desconocido"
 // Lo que distingue a los géneros que se confunden (medido: sin esto Flash-Lite manda merengues y salsas a
 // «tropical» y el pop latino a «balada»).
 var genreNotes = map[string]string{
-	"tropical/tropical":   "cumbia, porro y orquestas tropicales bailables; NO merengue, salsa, bachata ni vallenato, que tienen su género",
+	"tropical/tropical":   "cumbia, porro y orquestas tropicales bailables; NO merengue, salsa, bachata, vallenato ni champeta, que tienen su género",
 	"tropical/merengue":   "incluye tecnomerengue venezolano y merenhouse",
+	"tropical/salsa":      "salsa, son cubano y guaracha",
 	"pop/balada":          "balada romántica clásica y bolero (José Luis Perales, Leo Dan); el pop romántico actual es pop-latino",
 	"pop/pop-latino":      "pop en español, incluido el romántico y el tropipop",
-	"pop/pop":             "pop que no es en español",
-	"popular/popular":     "música popular colombiana: despecho, carrilera, parrandera",
+	"pop/pop":             "pop que no es en español; el R&B y el indie tienen su género",
+	"popular/popular":     "música popular colombiana: despecho, carrilera, parrandera y andina",
 	"popular/ranchera":    "ranchera y mariachi",
 	"rap/rap-espanol":     "rap en español, de cualquier país",
-	"rap/hip-hop":         "rap y R&B que no son en español",
+	"rap/hip-hop":         "rap que no es en español",
+	"rap/rnb":             "R&B, soul y neo soul, en cualquier idioma",
 	"rock/rock-espanol":   "rock y pop rock en español",
-	"rock/rock":           "rock y pop rock que no son en español",
+	"rock/rock":           "rock y pop rock que no son en español, incluido el alternativo de grandes escenarios (Coldplay, Linkin Park)",
+	"rock/indie":          "indie, folk y cantautores alternativos en cualquier idioma: sonido íntimo o acústico, dream pop, bedroom pop",
 	"regional/corridos":   "corridos tumbados y sierreño",
 	"regional/grupero":    "grupero y tejano romántico",
 	"urbano/regueton":     "reguetón, trap latino, dembow y pop urbano",
-	"electronica/dance":   "electrónica, dance y eurodance",
+	"urbano/afrobeat":     "afrobeats y afropop, también el latino",
+	"urbano/champeta":     "champeta criolla y urbana de la costa Caribe colombiana",
+	"electronica/dance":   "electrónica, dance, eurodance, techno, hardcore y phonk",
+	"reggae/reggae":       "reggae, dancehall y soca",
 	"cristiana/cristiana": "música cristiana en cualquier ritmo",
 }
 
@@ -224,7 +239,8 @@ func (l *Library) classify() {
 	if time.Now().Before(l.classWait) {
 		return
 	}
-	rows, err := l.DB.Query(`SELECT t.artist_dir, MIN(t.album), MIN(t.title) FROM tracks t WHERE t.artist_dir != '' GROUP BY t.artist_dir`)
+	// El álbum sale de la misma pista que el título (SQLite da las columnas sueltas de la fila del MIN): una muestra coherente.
+	rows, err := l.DB.Query(`SELECT t.artist_dir, t.album, MIN(t.title) FROM tracks t WHERE t.artist_dir != '' GROUP BY t.artist_dir`)
 	if err != nil {
 		log.Print("géneros: ", err)
 		return

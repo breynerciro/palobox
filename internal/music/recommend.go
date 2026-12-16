@@ -154,7 +154,7 @@ func (l *Library) learn(until int64) (*taste, error) {
 		families, known, top := map[string]int{}, 0, 0
 		for _, a := range ids {
 			if g := genreAt[a]; g != "" {
-				f, _, _ := strings.Cut(g, "/")
+				f := familyOf(g)
 				families[f]++
 				known++
 				top = max(top, families[f])

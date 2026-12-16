@@ -529,7 +529,7 @@ const tint = (hero, art) => art.querySelector('img')?.addEventListener('load', (
 
 // Etiquetas de género de una playlist: una por cada género que tiene, de más a menos canciones; tocar una deja
 // solo esas canciones (y Reproducir suena esas). El género es el del artista (catálogo); con uno solo no salen.
-const GENRES = { regueton: 'Reguetón', norteno: 'Norteño', 'hip-hop': 'Rap' }; // el servidor ya une rap, rock y pop sin importar el idioma
+const GENRES = { regueton: 'Reguetón', norteno: 'Norteño', 'hip-hop': 'Rap', rnb: 'R&B' }; // el servidor ya une rap, rock y pop sin importar el idioma
 const genreName = (g) => { const k = g.split('/').pop(); return GENRES[k] ?? k[0].toUpperCase() + k.slice(1); };
 // byGenre devuelve { body, shown }. list(pistas, filtrada) pinta la lista; shown() son las pistas a la vista.
 // Además de las etiquetas, una lista larga trae un campo para buscar en ella y un botón para ordenarla; con
