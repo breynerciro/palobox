@@ -118,6 +118,100 @@ func TestLocalIntent(t *testing.T) {
 	}
 }
 
+// Las palabras que las reglas locales no entienden quedan en rest: con ellas se le pregunta a Gemini.
+func TestLocalIntentRest(t *testing.T) {
+	l, _ := sintetica(t, 30)
+	s, _ := l.snap()
+	for prompt, want := range map[string]string{
+		"Merengues de los 90": "", "dame 20 canciones de salsa": "", "salsa y vallenato de los 80 y 90": "", "lo mejor del rock": "",
+		"rock en español ochentero": "espanol", "salsa romántica": "romantica", "algo tranquilo para trabajar": "tranquilo trabajar",
+		"canciones de Navidad": "navidad",
+	} {
+		if got := strings.Join(s.localIntent(prompt).rest, " "); got != want {
+			t.Errorf("%q: sin entender %q, se esperaba %q", prompt, got, want)
+		}
+	}
+}
+
+// Las candidatas: las de las palabras del pedido primero; el año de un recopilatorio no descarta.
+func TestCandidates(t *testing.T) {
+	l, _ := sintetica(t, 600)
+	l.exec(t, `UPDATE tracks SET title = 'Feliz Navidad' WHERE rowid = 11`)
+	l.exec(t, `UPDATE tracks SET album = 'Grandes Éxitos, Vol. 2', year = 2015 WHERE rowid = 13`)
+	l.rebuild()
+	s, _ := l.snap()
+	for i, tr := range s.tracks {
+		s.genre[fold(tr.ArtistPath)] = []string{"tropical/merengue", "rap/hip-hop"}[i%2]
+	}
+	byTitle := func(title string) *track {
+		for i := range s.tracks {
+			if s.tracks[i].Title == title || s.tracks[i].Album == title {
+				return &s.tracks[i]
+			}
+		}
+		t.Fatalf("no está %q", title)
+		return nil
+	}
+	navidad, exitos := byTitle("Feliz Navidad"), byTitle("Grandes Éxitos, Vol. 2")
+	got := s.candidates(intent{words: [][]string{{"navidad"}}}, nil, 50)
+	if len(got) != 50 || got[0].Path != navidad.Path {
+		t.Fatalf("la de Navidad no va primero: %d, %v", len(got), got[0])
+	}
+	g := s.genre[fold(exitos.ArtistPath)]
+	got = s.candidates(intent{genres: map[string]bool{g: true}, from: 1990, to: 1999}, nil, 1000)
+	if !slices.ContainsFunc(got, func(x Track) bool { return x.Path == exitos.Path }) {
+		t.Fatal("el recopilatorio de 2015 quedó fuera de los 90")
+	}
+	for _, x := range got {
+		if s.genre[fold(x.ArtistPath)] != g || (x.Path != exitos.Path && (x.Year < 1990 || x.Year > 1999)) {
+			t.Fatalf("fuera del filtro: %v", x)
+		}
+	}
+}
+
+// Si las reglas locales no entienden todo, Gemini lee el pedido; si está ocupado, quedan las reglas sin gastar cupo.
+func TestPlaylistAIConResto(t *testing.T) {
+	l, u := sintetica(t, 600)
+	s, _ := l.snap()
+	for i, tr := range s.tracks {
+		s.genre[fold(tr.ArtistPath)] = []string{"tropical/merengue", "rap/hip-hop"}[i%2]
+	}
+	pedir := func(prompt string) (int, map[string]any) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/music/playlists/ai", strings.NewReader(`{"prompt":`+string(must(json.Marshal(prompt)))+`}`))
+		if err := l.PlaylistAI(w, r, u); err != nil {
+			e, _ := err.(httpx.Err)
+			return e.Code, map[string]any{"error": err.Error()}
+		}
+		var out map[string]any
+		json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	calls := 0
+	l.Ask = respuesta(&calls, func(_ bool, system, prompt string) (any, error) {
+		if strings.Contains(system, "Traduces") {
+			if !strings.Contains(prompt, "«merengue romántico»") {
+				t.Errorf("pedido: %q", prompt)
+			}
+			return map[string]any{"generos": []string{"tropical/merengue"}, "artistas": []string{}, "palabras": []string{}, "desde": 0, "hasta": 0}, nil
+		}
+		return map[string]any{"nombre": "Merengue de amor", "canciones": []int{0, 1, 2, 3, 4, 5}}, nil
+	})
+	if code, out := pedir("merengue romántico"); code != 200 || calls != 2 || len(out["tracks"].([]any)) != 6 {
+		t.Fatalf("%d, %d solicitudes: %v", code, calls, out)
+	}
+	l.Ask = respuesta(&calls, func(bool, string, string) (any, error) { return nil, gemini.ErrUnavailable })
+	code, out := pedir("merengue romántico")
+	if code != 200 || len(out["tracks"].([]any)) != aiTracks || out["left"].(float64) != aiPerDay-1 {
+		t.Fatalf("sin Gemini: %d %v", code, out)
+	}
+	for _, x := range out["tracks"].([]any) {
+		if p := x.(map[string]any)["path"].(string); s.genreOf(p) != "tropical/merengue" {
+			t.Fatalf("sin Gemini trajo otro género: %s", p)
+		}
+	}
+}
+
 func TestPlaylistAI(t *testing.T) {
 	l, u := sintetica(t, 600) // un artista por pista, años 1990-2019
 	s, _ := l.snap()
