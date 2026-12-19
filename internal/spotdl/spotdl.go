@@ -178,7 +178,9 @@ var coverHosts = map[string]bool{"i.scdn.co": true, "mosaic.scdn.co": true, "ima
 var coverKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var coverClient = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-const coverMax = 2 << 20 // bytes: una carátula de 300 px pesa unos 30 KB
+// Medido en el servidor: las carátulas de 640 px dentro del audio pesan 138 KB en promedio, 229 KB en el p95 y 329 KB
+// como máximo; las miniaturas de 400 px que sirve la app, unos 30 KB. La búsqueda pide la de 300 px.
+const coverMax = 512 << 10
 const coverKeep = 2000
 
 func coverAllowed(raw string) bool {

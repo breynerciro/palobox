@@ -4,6 +4,10 @@
 // E2E_CDP=http://127.0.0.1:PUERTO corre lo mismo en un Chrome ya abierto (el del celular, por adb forward): usa la
 // pestaña que ya tenga abierta esta dirección y la cierra al terminar. E2E_SHOTS=carpeta guarda capturas de los pasos que las piden.
 // E2E_SIZE=390,844 corre en el navegador de aquí con tamaño de celular.
+// E2E_SIN_GEMINI=1 salta los pasos que gastan cupo de Gemini (la playlist por descripción y su borrado) y no exige la IA.
+// «Buscar para descargar» se salta si la instancia no tiene el servicio de descargas (la copia de e2e.sh no lo tiene).
+// Con él, E2E_DESCARGA=1 además pulsa «Descargar» en una canción y espera a verla en la biblioteca: es una descarga
+// real a la biblioteca de esa instancia, así que nunca contra la de verdad.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -89,8 +93,9 @@ async function step(name, fn) {
 }
 const must = (cond, msg) => { if (!cond) throw new Error(msg); };
 const q = (s) => `document.querySelector(${JSON.stringify(s)})`;
+const noGemini = process.env.E2E_SIN_GEMINI === '1';
 
-let genres, seed, playlistId;
+let genres, seed, playlistId, ai;
 try {
   await send('Runtime.enable');
   await send('Page.enable');
@@ -101,7 +106,8 @@ try {
     await js(`document.querySelector('#u').value = arg.user; document.querySelector('#p').value = arg.pass; document.querySelector('#login-btn').click();`, { user, pass });
     await until(`!${q('#app')}.hidden`, 'la app');
     const me = await api('/api/me');
-    must(me.data?.name === user && me.data.admin && me.data.ai, `/api/me: ${me.text}`);
+    must(me.data?.name === user && me.data.admin && (me.data.ai || noGemini), `/api/me: ${me.text}`);
+    ai = me.data.ai;
   });
 
   await step('inicio y catálogo de música', async () => {
@@ -188,6 +194,7 @@ try {
   });
 
   await step('playlist por descripción sin IA (solo palabras) no gasta cupo', async () => {
+    if (!ai) return 'se salta: la instancia no tiene llave de Gemini (sin ella la sección no existe)';
     const before = await api('/api/music/playlists/ai', 'POST', { prompt: 'x' });
     must(before.status === 400, `pedido de una letra: ${before.status}`);
     const artist = seed.artistPath;
@@ -198,6 +205,7 @@ try {
   });
 
   await step('playlist por descripción desde la interfaz (con Gemini)', async () => {
+    if (noGemini) return 'se salta: E2E_SIN_GEMINI';
     await js(`location.hash = '#/musica'`);
     await until(q('#side-new'), 'botón de crear');
     await sleep(800);
@@ -223,6 +231,7 @@ try {
   });
 
   await step('borrar la playlist de prueba', async () => {
+    if (noGemini) return 'se salta: E2E_SIN_GEMINI';
     must(playlistId, 'no se creó');
     must((await api('/api/music/playlists/' + playlistId, 'DELETE')).status === 200, 'no se pudo borrar');
   });
@@ -270,12 +279,74 @@ try {
     must(!/spotify|youtube/i.test(said), `la vista menciona a Spotify o YouTube: ${said.slice(0, 120)}`);
     // Los de YouTube también: un video y una lista son dos enlaces (el servidor los canóniza igual).
     await js(`const i = document.querySelector('#search'); i.value = arg; i.dispatchEvent(new Event('input', { bubbles: true }));`, 'https://youtu.be/dQw4w9WgXcQ?si=x https://www.youtube.com/playlist?list=PL1234567890abcdef');
-    await until(q('#view .dl-card, #view .empty'), 'la respuesta a los enlaces de YouTube');
+    // Se espera el texto, no la tarjeta: con descargas activas la del paso anterior ya está en pantalla.
+    await until(`/no están activadas|Descargar 2 enlaces/.test(document.querySelector('#view').textContent)`, 'la respuesta a los enlaces de YouTube');
     const saidYt = await js(`return document.querySelector('#view').textContent`);
     must(/no están activadas|Descargar 2 enlaces/.test(saidYt), `respuesta inesperada al pegar enlaces de YouTube: ${saidYt.slice(0, 120)}`);
     await click(mobile ? '#search-back' : '#search-clear');
     await until(`document.querySelector('#search').value === ''`, 'que se borre la búsqueda');
     if (mobile) { await js(`document.querySelector('#search').blur()`); must(!(await js(`return document.body.classList.contains('searching')`)), 'el modo de búsqueda no se cerró'); }
+  });
+
+  await step('buscar para descargar: lo que no está, con carátulas servidas por PaloBox', async () => {
+    const probe = process.env.E2E_BUSCA || 'bomba estereo';
+    const s = await api('/api/spotdl/search?q=' + encodeURIComponent(probe));
+    must(s.status === 200 && Array.isArray(s.data?.items), `búsqueda: ${s.status} ${s.text}`);
+    if (!s.data.items.length) return 'se salta: sin servicio de descargas (o sin resultados)';
+    const type = (text) => js(`const i = document.querySelector('#search'); i.focus(); i.value = arg; i.dispatchEvent(new Event('input', { bubbles: true }));`, text);
+    const section = `[...document.querySelectorAll('#view h2')].find((h) => h.textContent === 'Para descargar')?.parentNode`;
+    await js(`location.hash = '#/musica/buscar'`);
+    await until(`!${q('#searchbox')}.hidden`, 'el buscador');
+    await type(probe);
+    await until(section, 'la sección «Para descargar»', 20000);
+    const rows = await js(`return [...(${section}).querySelectorAll('li')].map((li) => ({ sub: li.querySelector('.muted')?.textContent, label: li.querySelector('button')?.getAttribute('aria-label'), btn: li.querySelector('button')?.textContent }))`);
+    must(rows.length && rows.every((r) => /^Descargar /.test(r.label || '') && r.btn === 'Descargar'), `filas sin botón o sin aria-label: ${JSON.stringify(rows.slice(0, 3))}`);
+    must(rows.filter((r) => r.sub.startsWith('Playlist')).every((r) => r.label.startsWith('Descargar la playlist ')), 'una playlist no lo dice en su aria-label');
+    // Las carátulas: rutas propias, y cargan (las diferidas, al llegar a la vista).
+    await js(`(${section}).scrollIntoView()`);
+    await until(`[...(${section}).querySelectorAll('img')].some((i) => i.naturalWidth > 0)`, 'alguna carátula cargada', 15000);
+    const imgs = await js(`return [...(${section}).querySelectorAll('img')].map((i) => ({ src: i.getAttribute('src'), w: i.complete ? i.naturalWidth : -1 }))`);
+    must(imgs.every((i) => i.src.startsWith('/api/spotdl/cover/')), `carátula que no pasa por PaloBox: ${imgs.find((i) => !i.src.startsWith('/api/spotdl/cover/'))?.src}`);
+    must(imgs.every((i) => i.w !== 0), 'una carátula no cargó');
+    const outside = await js(`return performance.getEntriesByType('resource').map((e) => e.name).filter((u) => /scdn\\.co|spotifycdn|googleusercontent|ytimg/.test(u))`);
+    must(outside.length === 0, `la página pidió fuera de PaloBox: ${outside[0]}`);
+    if (mobile) must(await js(`return document.documentElement.scrollWidth <= innerWidth`), 'la vista se desborda a lo ancho');
+    await shot('buscar-descargar');
+    const kinds = ['Canción', 'Álbum', 'Playlist'].map((k) => `${rows.filter((r) => r.sub.startsWith(k)).length} ${k.toLowerCase()}`).join(', ');
+
+    // Sin nada afuera, o con la búsqueda de afuera caída: la vista no se rompe y la sección no sale. Spotify casi
+    // nunca responde vacío (busca parecidos), así que la respuesta se fuerza en la página.
+    for (const [why, reply] of [['vacía', `new Response('{"items":[]}')`], ['caída', `new Response('No se pudo buscar.', { status: 502 })`]]) {
+      await js(`const real = window.__realFetch ||= window.fetch; window.fetch = (u, o) => (String(u).includes('/api/spotdl/search') ? Promise.resolve(${reply}) : real(u, o));`);
+      await type('zqxjv wkpfh ' + why);
+      await until(`document.querySelector('#view .note.first')`, `la vista sin resultados (${why})`);
+      await sleep(1500); // la espera de 600 ms antes de buscar afuera, y algo más
+      must(!(await js(`return !!(${section})`)), `salió «Para descargar» con la búsqueda ${why}`);
+      if (mobile) must(await js(`return document.documentElement.scrollWidth <= innerWidth`), `la vista sin resultados se desborda (${why})`);
+    }
+    await js(`window.fetch = window.__realFetch`);
+    await shot('buscar-sin-nada');
+
+    if (process.env.E2E_DESCARGA !== '1') return kinds;
+    // Una descarga real de una sola canción: llega a la biblioteca y la vista lleva a Tu biblioteca.
+    await type(probe);
+    await until(section, 'la sección otra vez', 20000);
+    const title = await js(`const li = [...(${section}).querySelectorAll('li')].find((li) => li.querySelector('.muted').textContent.startsWith('Canción')); li.querySelector('button').click(); return li.querySelector('p').textContent;`);
+    await until(`location.hash.includes('biblioteca')`, 'Tu biblioteca después de pedirla');
+    await shot('descarga-pedida');
+    for (const t0 = Date.now(); ; await sleep(3000)) {
+      const jobs = (await api('/api/spotdl')).data.items;
+      const bad = jobs.find((j) => j.status === 'error');
+      must(!bad, `la descarga falló: ${bad?.error}`);
+      const found = (await api('/api/music/search?q=' + encodeURIComponent(title))).data.tracks.find((t) => t.title === title);
+      if (found) break;
+      must(Date.now() - t0 < 150000, `«${title}» no llegó a la biblioteca en 2,5 min`);
+    }
+    await js(`location.hash = '#/musica/buscar'`);
+    await type(title);
+    await until(`[...document.querySelectorAll('#view [data-track]')].length`, `«${title}» en los resultados de la biblioteca`);
+    await shot('descarga-en-biblioteca');
+    return `${kinds}; «${title}» descargada`;
   });
 
   await step('música: playlist a mano (crear, agregar, ordenar, renombrar, quitar, borrar)', async () => {

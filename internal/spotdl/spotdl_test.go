@@ -172,3 +172,20 @@ func TestTrimCovers(t *testing.T) {
 		t.Fatalf("quedaron %d; la más vieja: %v", len(entries), err)
 	}
 }
+
+// Una imagen que pasa del tope no se guarda.
+func TestCoverMax(t *testing.T) {
+	cdn := &fakeCDN{body: "\xff\xd8\xff\xe0" + strings.Repeat("x", coverMax)}
+	old := coverClient.Transport
+	coverClient.Transport = cdn
+	defer func() { coverClient.Transport = old }()
+	h := &Handler{Covers: t.TempDir()}
+	dst := filepath.Join(h.Covers, "a")
+	if err := h.fetchCover("https://i.scdn.co/image/grande", dst); err == nil {
+		t.Fatal("aceptó una carátula de más de 512 KB")
+	}
+	cdn.body = cdn.body[:coverMax]
+	if err := h.fetchCover("https://i.scdn.co/image/justa", dst); err != nil {
+		t.Fatal("rechazó una de 512 KB justos:", err)
+	}
+}

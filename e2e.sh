@@ -3,6 +3,7 @@
 # levanta la imagen recién compilada en un contenedor temporal (puerto 8098), con una copia de la base, la
 # música montada en solo lectura y un usuario de prueba que solo existe en esa copia. Al terminar lo borra todo.
 # Uso: ./e2e.sh [usuario@servidor]        pruebas punta a punta (gasta unas 3 solicitudes de Gemini)
+#      E2E_SIN_GEMINI=1 ./e2e.sh           lo mismo sin los pasos que gastan cupo de Gemini
 #      E2E_ADB=serial ./e2e.sh             lo mismo, pero dentro del Chrome de un celular Android conectado por adb
 #      CARGA=1 ./e2e.sh [usuario@servidor] además, pruebas de carga con p95/p99 y consumo del servidor
 #      LENTO=1 ./e2e.sh                    en vez de lo anterior: la app con conexión y procesador lentos (webtest/lento.mjs;

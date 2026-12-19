@@ -167,7 +167,7 @@ PaloBox con el mismo nombre. «Descargar» hace el mismo
   cambia cada `cover` por `/api/spotdl/cover/{clave}` (la clave es un hash de la URL) y la primera vez la
   baja ella: solo por HTTPS, solo de `i.scdn.co`, `mosaic.scdn.co`, `image-cdn-ak`/`image-cdn-fa.spotifycdn.com`
   (playlists), `lh3`/`yt3.googleusercontent.com` e `i.ytimg.com`, sin
-  seguir redirecciones, hasta 2 MB y solo si el contenido es una imagen. Quedan en
+  seguir redirecciones, hasta 512 KB y solo si el contenido es una imagen. Quedan en
   `.palobox/thumbs/descargas/` (unas 2000, las más viejas se borran) y se sirven con sesión, como las demás.
 
 ## Enlaces de YouTube
