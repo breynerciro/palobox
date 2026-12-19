@@ -294,7 +294,7 @@ function hop(stuck = false) {
       const left = b.end(k) - t;
       if (stuck) note('trabado', [t, left]);
       if (left < 0.3 && k + 1 < b.length && b.start(k + 1) - b.end(k) < 0.5) audio.currentTime = b.start(k + 1);
-      else if (stuck && left > 1) audio.currentTime = t + 0.05; // hay audio por delante y no avanza: un empujón
+      else if (stuck && left > 0.1) audio.currentTime = t + 0.05; // hay audio por delante y no avanza: un empujón
       return;
     }
     if (b.start(k) > t && b.start(k) - t < 0.5) return void (audio.currentTime = b.start(k));
@@ -303,10 +303,12 @@ function hop(stuck = false) {
 // se acabó lo agregado antes de tiempo, o se trabó en un hueco: no hay timeupdate que lo pida
 audio.addEventListener('waiting', () => { if (deck?.mse) { hop(); mseFeed(); } });
 // Vigilante: «waiting» llega una sola vez y, trabado, no hay timeupdate ni trozos nuevos que reintenten el salto.
+// Trabado es avanzar menos de 0,2 s en un segundo: Safari puede mover currentTime unos milisegundos sin sonar.
+// Se avisa al servidor (report) para tener el registro del celular si vuelve a pasar.
 let watched = -1;
 setInterval(() => {
   if (!deck?.mse || deck.moving || audio.paused || audio.ended || audio.seeking) return void (watched = -1);
-  if (audio.currentTime === watched) { hop(true); mseFeed(); }
+  if (watched >= 0 && Math.abs(audio.currentTime - watched) < 0.2) { hop(true); mseFeed(); report('sin conexión: trabado'); }
   watched = audio.currentTime;
 }, 1000);
 
@@ -321,6 +323,12 @@ function deckTick() {
   if (k !== pos) {
     if (repeat === 2 && k === pos + 1 && !audio.seeking) return void (audio.currentTime = deck.starts[pos]); // repetir esta canción
     if (k === pos + 1) count();
+    // iPhone (solo tiene ManagedMediaSource): al pasar sola a la canción siguiente puede quedarse sin sonar hasta
+    // que uno mueve el tiempo. Se hace ese salto aquí, al empezar la pista, donde no se nota.
+    if (k === pos + 1 && deck.mse && !window.MediaSource && !audio.seeking) {
+      note('salto al cambiar', [now, deck.starts[k]]);
+      audio.currentTime = Math.max(now, deck.starts[k]) + 0.01;
+    }
     pos = k;
     counted = false;
     manual = Math.max(0, manual - 1);
