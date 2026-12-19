@@ -24,6 +24,18 @@ POST /api/spotdl   {"url": "https://open.spotify.com/..."}   # o un enlace de Yo
 429 "Hay demasiadas descargas en cola."
 503
 
+GET /api/spotdl/search?q=bomba%20estereo
+200 {"items": [item, ...]}                    # también {"items": []} con SPOTDL_URL sin configurar
+400 "Escribe entre 2 y 100 caracteres para buscar."
+502 "No se pudo buscar música para descargar. Intenta de nuevo en un momento."
+504 "La búsqueda está tardando. Intenta de nuevo en un momento."
+503
+
+GET /api/spotdl/cover/{clave}                 # carátula de un resultado de la búsqueda
+200 imagen                                    # Cache-Control: private, max-age=86400
+404                                           # clave que no salió de una búsqueda
+502 "No se pudo traer la carátula."
+
 DELETE /api/spotdl/{id}
 200 {"ok": true}                              # lo cancela si corre y lo quita de la lista; con un aviso, lo da por visto
 400 "Trabajo no válido."
@@ -71,6 +83,8 @@ POST /api/spotdl/{id}/retry                   # sin cuerpo
 - `owner`: usuario que la pidió; `mine` (lo calcula la app): si este usuario puede
   cancelarla, quitarla o reintentarla (su dueño o el administrador). La música descargada es de todos.
 - Un `POST` repetido de una URL que el mismo usuario ya tiene en cola devuelve el mismo trabajo; otro usuario recibe el suyo.
+- `item` de la búsqueda: `{"kind": "track"|"album", "title", "artist", "album", "year", "duration", "cover", "url"}`
+  (lo que no haya, vacío o `0`; `duration` en segundos; `cover` es `/api/spotdl/cover/{clave}`). Ver «Buscar para descargar».
 - La interfaz consulta cada 4 s mientras haya trabajos activos (aunque cambie de vista, para
   que llegue el aviso) y no bloquea la biblioteca si responde `503`.
 
@@ -122,8 +136,37 @@ Un enlace de YouTube no necesita el paso 1: yt-dlp ya trae el plan, y el filtro 
 coincidencia de artista, título y duración.
 
 Solo se aceptan enlaces de Spotify (`https://open.spotify.com/(intl-xx/)?{track|album|playlist|artist}/ID`)
-y de YouTube (video, `youtu.be/ID`, o lista). No hay búsqueda de texto: en Spotify, spotDL
-resuelve el enlace y busca cada pista en YouTube; en YouTube, se baja el video elegido.
+y de YouTube (video, `youtu.be/ID`, o lista). En Spotify, spotDL resuelve el enlace y busca cada pista
+en YouTube; en YouTube, se baja el video elegido. La búsqueda de texto del buscador (abajo) entrega
+esos mismos enlaces, así que no es un camino aparte.
+
+## Buscar para descargar
+
+En Buscar, con 3 letras o más y descargas activas, debajo de lo de la biblioteca aparece «Para descargar»:
+canciones y álbumes que no están en la biblioteca, cada uno con su botón. Se pide sola 600 ms después de
+que la persona deja de escribir (más los 200 ms del buscador) y seguir escribiendo la cancela; lo que ya
+está (mismo primer artista y título, sin mayúsculas ni tildes) se esconde. «Descargar» hace el mismo
+`POST` que un enlace pegado.
+
+- **Spotify primero** (`search.py`): la consulta `searchDesktop` del reproductor web, la misma que usa
+  `SpotipyFree.search` de spotDL, pero cruda, porque esa solo devuelve canciones y aquí una sola consulta trae
+  canciones (6) y álbumes (4). Sin credenciales y con la sesión y el identificador de la consulta que
+  `spotdl_fast.py` guarda en `palobox-spotify.json` (medido: 5,3 s sin nada guardado, el primer arranque).
+  Resultados: `open.spotify.com/track/ID` y `/album/ID`, que siguen el camino de Spotify (fuente oficial,
+  duplicados).
+- **YouTube Music de respaldo**, si Spotify falla o tarda: ytmusicapi (llega con spotDL), canciones y
+  álbumes a la vez. Una canción es `watch?v={videoId}`; un álbum, su lista `OLAK5uy_…`, que ytmusicapi 1.12
+  ya trae en el resultado (`playlistId`); si falta se pide con `get_album`, y el álbum que no la consiga a
+  tiempo se omite.
+- Cada fuente tiene 8 s (las dos caben en los 20 s con que espera la app). Si las dos fallan responde 502;
+  si YouTube también tarda, 504; el detalle queda solo en el log. Las búsquedas se guardan 10 min (hasta
+  200, por texto sin mayúsculas ni espacios de más) para que borrar y volver a escribir no consulte otra vez;
+  los errores no se guardan.
+- **Carátulas**: el navegador nunca le pide nada a Spotify ni a Google (la CSP no cambia). La app (Go)
+  cambia cada `cover` por `/api/spotdl/cover/{clave}` (la clave es un hash de la URL) y la primera vez la
+  baja ella: solo por HTTPS, solo de `i.scdn.co`, `lh3`/`yt3.googleusercontent.com` e `i.ytimg.com`, sin
+  seguir redirecciones, hasta 2 MB y solo si el contenido es una imagen. Quedan en
+  `.palobox/thumbs/descargas/` (unas 2000, las más viejas se borran) y se sirven con sesión, como las demás.
 
 ## Enlaces de YouTube
 
@@ -173,6 +216,7 @@ Toda petición, incluida `/health`, lleva `Authorization: Bearer <token>` (si no
 | --- | --- | --- |
 | GET | `/health` | `{"ok":true,"active":N,"spotdl":"4.6.0","yt-dlp":"…","deno":"…"}`; 503 si falta spotDL |
 | GET | `/jobs` | lista de trabajos |
+| GET | `/search?q=` | `{"items":[...]}` de Spotify, o de YouTube Music si falla (ver «Buscar para descargar»); `cover` es la URL de origen; 400 si `q` no tiene de 2 a 100 caracteres, 502/504 si las dos fallan o tardan |
 | POST | `/jobs` | `{"url": ...}` → 201 job |
 | POST | `/jobs/{id}/retry` | 200 job en cola; 403 ajeno, 409 si no está en `error` o sin intentos, 429 por límites |
 | DELETE | `/jobs/{id}` | cancela (mata spotDL, ffmpeg e yt-dlp) y quita de la lista, o descarta un aviso |
@@ -273,8 +317,8 @@ Lo que queda a decisión de quien instala:
 
 `server.py` (HTTP, trabajador y spotDL), `store.py` (cola en SQLite), `library.py` (biblioteca en
 disco y etiquetas MP3), `results.py` (salida de spotDL y reglas de resultado), `links.py` (enlaces
-aceptados), `youtube.py` (metadatos de yt-dlp y plan de YouTube) y `spotdl_fast.py` (el spotDL
-que se ejecuta). Cada módulo tiene su `test_*.py`.
+aceptados), `youtube.py` (metadatos de yt-dlp y plan de YouTube), `search.py` (búsqueda del
+buscador) y `spotdl_fast.py` (el spotDL que se ejecuta). Cada módulo tiene su `test_*.py`.
 
 ```sh
 python3 -m unittest -v        # todas las pruebas, sin red

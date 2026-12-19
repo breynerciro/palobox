@@ -5,10 +5,20 @@
 package spotdl
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"io"
+	"io/fs"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"palobox/internal/httpx"
 	"palobox/internal/module"
@@ -19,6 +29,10 @@ type Handler struct {
 	Full   func() bool   // la biblioteca llegó a su tope de canciones: solo el administrador sigue descargando
 	// Playlist crea, a quien pidió la descarga, la playlist que terminó de bajar (una vez por trabajo).
 	Playlist func(owner, job, name string, paths []string)
+	Covers   string // carpeta de las carátulas de la búsqueda (ver Cover)
+
+	mu   sync.Mutex
+	arts map[string]string // carátulas de la búsqueda aún sin bajar: clave -> URL de origen
 }
 
 // room rechaza una descarga nueva cuando la biblioteca está llena. Se revisa al pedirla: una playlist grande
@@ -133,6 +147,137 @@ func (h *Handler) Add(w http.ResponseWriter, r *http.Request, u httpx.User) erro
 	}
 	job.Mine = job.Owner == u.Name || u.Admin
 	return httpx.WriteJSON(w, 200, job)
+}
+
+// Search busca lo que aún no está en la biblioteca (en Spotify; YouTube Music si falla), para descargarlo sin pegar el
+// enlace. El servicio valida el texto y guarda las búsquedas unos minutos. Sin servicio responde vacío: la interfaz no
+// muestra la sección. Las carátulas salen como ruta propia (Cover): el navegador nunca le pide nada a Spotify ni a Google.
+func (h *Handler) Search(w http.ResponseWriter, r *http.Request, u httpx.User) error {
+	w.Header().Set("Cache-Control", "private, no-store") // la interfaz la pide con cada búsqueda: nadie debe guardar una vieja
+	out := struct {
+		Items []map[string]any `json:"items"`
+	}{[]map[string]any{}}
+	if h.Module.URL == "" {
+		return httpx.WriteJSON(w, 200, out)
+	}
+	if err := h.Module.Do(u, "GET", "/search?q="+url.QueryEscape(r.URL.Query().Get("q")), nil, &out); err != nil {
+		return err
+	}
+	for _, it := range out.Items {
+		raw, _ := it["cover"].(string)
+		it["cover"] = h.art(raw)
+	}
+	return httpx.WriteJSON(w, 200, out)
+}
+
+// Carátulas de la búsqueda: el servidor las baja solo de estos hosts, por HTTPS, sin seguir redirecciones, y guarda
+// hasta coverKeep en disco (las más viejas se borran).
+var coverHosts = map[string]bool{"i.scdn.co": true, "lh3.googleusercontent.com": true, "yt3.googleusercontent.com": true, "i.ytimg.com": true}
+var coverKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var coverClient = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+const coverMax = 2 << 20 // bytes: una carátula de 300 px pesa unos 30 KB
+const coverKeep = 2000
+
+func coverAllowed(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.User == nil && u.Port() == "" && coverHosts[u.Host]
+}
+
+// art guarda la URL de origen bajo una clave (hash de la URL) y devuelve la ruta con que la pide la interfaz.
+func (h *Handler) art(raw string) string {
+	if !coverAllowed(raw) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(raw))
+	key := hex.EncodeToString(sum[:16])
+	h.mu.Lock()
+	// shortcut: al llenarse se olvidan todas (las ya bajadas siguen en disco); si molesta, olvidar por antigüedad.
+	if h.arts == nil || len(h.arts) >= 5000 {
+		h.arts = map[string]string{}
+	}
+	h.arts[key] = raw
+	h.mu.Unlock()
+	return "/api/spotdl/cover/" + key
+}
+
+// Cover sirve una carátula de la búsqueda: la de disco o, la primera vez, la baja de su origen y la guarda.
+func (h *Handler) Cover(w http.ResponseWriter, r *http.Request, u httpx.User) error {
+	key := r.PathValue("key")
+	if !coverKeyRe.MatchString(key) || h.Covers == "" {
+		return fs.ErrNotExist
+	}
+	dst := filepath.Join(h.Covers, key)
+	if _, err := os.Stat(dst); err != nil {
+		h.mu.Lock()
+		raw := h.arts[key]
+		h.mu.Unlock()
+		if !coverAllowed(raw) { // también la de una clave que no salió de una búsqueda
+			return fs.ErrNotExist
+		}
+		if err := h.fetchCover(raw, dst); err != nil {
+			return err
+		}
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400") // como las demás carátulas (music.Thumb)
+	http.ServeFile(w, r, dst)
+	return nil
+}
+
+func (h *Handler) fetchCover(raw, dst string) error {
+	bad := httpx.Error(502, "No se pudo traer la carátula.")
+	res, err := coverClient.Get(raw)
+	if err != nil {
+		return bad
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, coverMax+1))
+	// Se mira el contenido, no la cabecera: solo se guarda si de verdad es una imagen.
+	if err != nil || res.StatusCode != 200 || len(b) > coverMax || !strings.HasPrefix(http.DetectContentType(b), "image/") {
+		return bad
+	}
+	if err := os.MkdirAll(h.Covers, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(h.Covers, ".nueva-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), dst)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	trimCovers(h.Covers)
+	return nil
+}
+
+// trimCovers deja las coverKeep más recientes; borra de a tandas para no listar la carpeta en cada carátula nueva.
+func trimCovers(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= coverKeep+coverKeep/10 {
+		return
+	}
+	type art struct {
+		name string
+		mod  time.Time
+	}
+	all := make([]art, 0, len(entries))
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil {
+			all = append(all, art{e.Name(), info.ModTime()})
+		}
+	}
+	slices.SortFunc(all, func(a, b art) int { return a.mod.Compare(b.mod) })
+	for _, a := range all[:max(0, len(all)-coverKeep)] {
+		os.Remove(filepath.Join(dir, a.name))
+	}
 }
 
 // Delete cancela o quita un trabajo; el servicio solo lo permite a su dueño o al admin.

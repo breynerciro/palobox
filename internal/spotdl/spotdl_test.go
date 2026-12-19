@@ -1,8 +1,18 @@
 package spotdl
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"palobox/internal/httpx"
+	"palobox/internal/module"
 )
 
 func TestDownloadURL(t *testing.T) {
@@ -49,5 +59,114 @@ func TestDownloadURL(t *testing.T) {
 		if got, err := downloadURL(raw); err == nil {
 			t.Errorf("downloadURL(%q) debía fallar, dio %q", raw, got)
 		}
+	}
+}
+
+// Lleva cualquier petición a un servidor de prueba: así se ve a qué URL quiso ir el cliente de carátulas.
+type fakeCDN struct {
+	body  string
+	asked []string
+}
+
+func (f *fakeCDN) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.asked = append(f.asked, r.URL.String())
+	rec := httptest.NewRecorder()
+	rec.WriteString(f.body)
+	return rec.Result(), nil
+}
+
+func TestCoverAllowed(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://i.scdn.co/image/ab67616d00001e02":      true,
+		"https://yt3.googleusercontent.com/a=w120-h120": true,
+		"http://i.scdn.co/image/x":                      false, // solo HTTPS
+		"https://i.scdn.co.evil.example/image/x":        false,
+		"https://evil.example/i.scdn.co/x":              false,
+		"https://i.scdn.co:8443/image/x":                false,
+		"https://user@i.scdn.co/image/x":                false,
+		"https://169.254.169.254/latest/meta-data":      false,
+		"https://localhost/x":                           false,
+		"":                                              false,
+	} {
+		if coverAllowed(raw) != want {
+			t.Errorf("coverAllowed(%q) = %v", raw, !want)
+		}
+	}
+}
+
+// La búsqueda devuelve carátulas como ruta propia; el servidor solo baja las de hosts permitidos y si son imágenes.
+func TestSearchCovers(t *testing.T) {
+	side := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]string{
+			{"title": "Somos Dos", "cover": "https://i.scdn.co/image/300"},
+			{"title": "Ajena", "cover": "https://evil.example/x.jpg"},
+			{"title": "Texto", "cover": "https://i.scdn.co/image/texto"},
+		}})
+	}))
+	defer side.Close()
+	cdn := &fakeCDN{body: "\xff\xd8\xff\xe0\x00\x10JFIF\x00"} // comienzo de un JPEG
+	old := coverClient.Transport
+	coverClient.Transport = cdn
+	defer func() { coverClient.Transport = old }()
+	h := &Handler{Module: module.Module{Label: "x", URL: side.URL, Token: "t"}, Covers: filepath.Join(t.TempDir(), "covers")}
+	u := httpx.User{Name: "ana"}
+
+	rec := httptest.NewRecorder()
+	if err := h.Search(rec, httptest.NewRequest("GET", "/api/spotdl/search?q=bomba", nil), u); err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ Items []map[string]string }
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	ok, evil, text := out.Items[0]["cover"], out.Items[1]["cover"], out.Items[2]["cover"]
+	if !strings.HasPrefix(ok, "/api/spotdl/cover/") || evil != "" || rec.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("carátulas: %q %q %q", ok, evil, rec.Header().Get("Cache-Control"))
+	}
+	cover := func(path string) (*httptest.ResponseRecorder, error) {
+		req := httptest.NewRequest("GET", path, nil)
+		req.SetPathValue("key", strings.TrimPrefix(path, "/api/spotdl/cover/"))
+		rec := httptest.NewRecorder()
+		return rec, h.Cover(rec, req, u)
+	}
+	rec, err := cover(ok)
+	if err != nil || rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "image/jpeg") || rec.Header().Get("Cache-Control") != "private, max-age=86400" {
+		t.Fatalf("carátula: %v %d %q", err, rec.Code, rec.Header())
+	}
+	// La segunda vez sale de disco, sin volver a pedirla.
+	if _, err := cover(ok); err != nil || len(cdn.asked) != 1 || cdn.asked[0] != "https://i.scdn.co/image/300" {
+		t.Fatalf("segunda vez: %v %v", err, cdn.asked)
+	}
+	if _, err := os.Stat(filepath.Join(h.Covers, strings.TrimPrefix(ok, "/api/spotdl/cover/"))); err != nil {
+		t.Fatal("no quedó en disco:", err)
+	}
+	// Una clave que no salió de una búsqueda (o de un host no permitido) no se baja.
+	for _, path := range []string{"/api/spotdl/cover/0123456789abcdef0123456789abcdef", "/api/spotdl/cover/../../etc"} {
+		if _, err := cover(path); err == nil {
+			t.Fatalf("%s debía fallar", path)
+		}
+	}
+	// Lo que no es imagen no se guarda.
+	cdn.body = "<html>no</html>"
+	if _, err := cover(text); err == nil {
+		t.Fatal("un HTML no es carátula")
+	}
+	if len(cdn.asked) != 2 {
+		t.Fatalf("pedidas: %v", cdn.asked)
+	}
+}
+
+func TestTrimCovers(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-time.Hour)
+	for i := range coverKeep + coverKeep/10 + 1 {
+		p := filepath.Join(dir, fmt.Sprint(i))
+		os.WriteFile(p, nil, 0o644)
+		if i == 0 {
+			os.Chtimes(p, old, old) // la más vieja
+		}
+	}
+	trimCovers(dir)
+	entries, _ := os.ReadDir(dir)
+	if _, err := os.Stat(filepath.Join(dir, "0")); len(entries) != coverKeep || err == nil {
+		t.Fatalf("quedaron %d; la más vieja: %v", len(entries), err)
 	}
 }

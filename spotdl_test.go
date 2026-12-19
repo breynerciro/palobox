@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +40,9 @@ func (f *fakeSpotdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/jobs":
 		f.lastGet = r.URL.Query().Encode()
 		json.NewEncoder(w).Encode(f.jobs)
+	case r.Method == "GET" && r.URL.Path == "/search":
+		f.lastGet = r.URL.Query().Get("q")
+		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]string{{"kind": "track", "title": "Fuego", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}}})
 	case r.Method == "POST" && r.URL.Path == "/jobs":
 		var in struct{ URL string }
 		json.NewDecoder(r.Body).Decode(&in)
@@ -174,6 +179,32 @@ func TestSpotdlProxy(t *testing.T) {
 	a.spotdl.Module.URL = "http://127.0.0.1:1"
 	if code, _, raw := ana.do("GET", "/api/spotdl", nil); code != 503 || !strings.Contains(string(raw), "no responde") {
 		t.Fatalf("servicio caído: %d %s", code, raw)
+	}
+}
+
+// La búsqueda en YouTube Music pasa el texto tal cual al servicio y no queda en caché.
+func TestSpotdlBusqueda(t *testing.T) {
+	fake, ana, a := newSpotdlTest(t)
+	res, err := ana.c.Get(ana.base + "/api/spotdl/search?q=" + url.QueryEscape("bomba estéreo & más"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(raw), `"title":"Fuego"`) || res.Header.Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("búsqueda: %d %q %s", res.StatusCode, res.Header.Get("Cache-Control"), raw)
+	}
+	if fake.lastGet != "bomba estéreo & más" {
+		t.Fatalf("el servicio recibió %q", fake.lastGet)
+	}
+	// Sin servicio: vacío, para que la interfaz no muestre la sección.
+	a.spotdl.Module = module.Module{}
+	if code, m, raw := ana.do("GET", "/api/spotdl/search?q=bomba", nil); code != 200 || len(m["items"].([]any)) != 0 {
+		t.Fatalf("sin servicio: %d %s", code, raw)
+	}
+	// Sin sesión no se busca.
+	if res, err := http.Get(ana.base + "/api/spotdl/search?q=bomba"); err != nil || res.StatusCode != 401 {
+		t.Fatalf("sin sesión: %v %v", res.StatusCode, err)
 	}
 }
 

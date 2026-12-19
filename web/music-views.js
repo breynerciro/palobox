@@ -1,5 +1,5 @@
 // Música: las vistas. Inicio, Buscar y Tu biblioteca, y las páginas de álbum, artista y playlist.
-import { $, el, icon, json, plural, joinText, fmtLong, toast, ask, menu, empty, coverColor } from './lib.js';
+import { $, el, icon, json, plural, joinText, fmtLong, toast, ask, menu, empty, coverColor, lazyImg } from './lib.js';
 import { href, go, render, route } from './nav.js';
 import { api, userName } from './session.js';
 import * as offline from './offline.js';
@@ -352,13 +352,42 @@ async function resultsView(q) {
     out.push(el('div', { className: 'search-top' },
       el('section', {}, heading('Resultado principal'), top),
       tracks.length > 0 && el('section', {}, heading('Canciones'), trackList(tracks.slice(0, 5), { covers: true, sub: (t) => joinText(t.artist, t.album) }))));
-  } else out.push(note('Aún no está en PaloBox. Pega aquí su enlace para descargarlo.', 'first'));
+  } else out.push(note('Aún no está en PaloBox. Si no aparece abajo para descargar, pega aquí su enlace.', 'first'));
   out.push(shelf('Artistas', artists.map((a) => card(item.artist(a)))),
     shelf('Álbumes', albums.filter((a) => a.tracks > 1).map((a) => albumCard(a, joinText(a.artist, a.year)))), // los de una canción ya salen como canción
     shelf('Playlists', playlists.map((p) => card(item.playlist(p)))));
   if (tracks.length > 5) out.push(heading('Más canciones'), trackList(tracks.slice(5), { covers: true, sub: (t) => joinText(t.artist, t.album) }));
+  if (!offline.active && q.length >= 3) out.push(webResults(q, signal, [...tracks.map((t) => [t.artist, t.title]), ...albums.map((a) => [a.artist, a.name])]));
   // Lo que se abre o reproduce desde aquí queda en las búsquedas recientes.
   return el('div', { onclick: (e) => e.target.closest('a, button') && remember(q) }, out);
+}
+
+// webResults: lo que no está en la biblioteca (de Spotify, o de YouTube Music si Spotify falla), debajo de lo de la
+// biblioteca. Llega después y no la detiene; si las descargas están apagadas o la búsqueda falla, la sección no aparece.
+// mine: [artista, título] de lo local. Las carátulas las sirve PaloBox (/api/spotdl/cover/…), no Spotify ni Google.
+function webResults(q, signal, mine) {
+  const box = el('section', {});
+  const key = (artist, title) => `${fold(artist.split(', ')[0])}\n${fold(title)}`; // el servicio junta los artistas con «, »
+  const have = new Set(mine.map(([a, t]) => key(a || '', t || '')));
+  (async () => {
+    await new Promise((ok) => setTimeout(ok, 600)); // Spotify no se consulta por cada letra: solo al dejar de escribir
+    if (signal.aborted || !box.isConnected || $('#search').value.trim() !== q) return;
+    const r = await api(`/api/spotdl/search?q=${encodeURIComponent(q)}`, { signal }).catch(() => null);
+    const items = r?.ok ? (await r.json().catch(() => ({}))).items || [] : [];
+    const rows = items.filter((x) => !have.has(key(x.artist, x.title))).map((x) => {
+      const album = x.kind === 'album';
+      const art = cover(null, { small: true });
+      if (x.cover) art.append(lazyImg(x.cover));
+      const btn = el('button', { className: 'btn secondary' }, icon('download'), el('span', { className: 'wide', textContent: 'Descargar' }));
+      btn.setAttribute('aria-label', `Descargar ${joinText(x.title, x.artist)}`);
+      btn.onclick = () => requestDownloads([{ url: x.url }], btn);
+      return el('li', { className: 'row-wrap' }, el('div', { className: 'row static' }, art, el('div', { className: 'row-text' },
+        el('p', { className: 'ellipsis', textContent: x.title }),
+        el('p', { className: 'muted ellipsis', textContent: joinText(album ? 'Álbum' : 'Canción', x.artist, album && x.year) }))), btn);
+    });
+    if (rows.length && !signal.aborted) box.replaceChildren(heading('Para descargar'), el('ul', { className: 'list' }, rows));
+  })();
+  return box;
 }
 
 // Uno o varios enlaces pegados: la acción destacada es descargarlo, no buscarlo. downloads() solo dice si el servicio está
@@ -373,25 +402,28 @@ async function linkView(links) {
       : 'El servicio de descargas no responde. Intenta de nuevo en un momento.');
   }
   const btn = el('button', { className: 'btn primary dl-go' }, icon('download'), `Descargar ${what}`);
-  btn.onclick = async () => {
-    btn.disabled = true;
-    let bad = 0, why = OFFLINE;
-    for (const l of links) { // de a uno: el servicio revisa el tope de la cola en cada pedido
-      const r = await api('/api/spotdl', json('POST', { url: l.url })).catch(() => null);
-      if (!r?.ok) { bad++; if (r) why = await r.text(); }
-    }
-    btn.disabled = false;
-    if (bad === links.length) return toast(why, { kind: 'warn' });
-    if (bad) toast(`${plural(bad, 'enlace no se pudo', 'enlaces no se pudieron')} pedir: ${why}`, { kind: 'warn', sticky: true });
-    else toast(many ? 'Quedaron pedidos. El avance lo ves aquí, en Tu biblioteca.' : 'Quedó pedido. El avance lo ves aquí, en Tu biblioteca.', { kind: 'ok' });
-    setQuery('');
-    go('musica', 'biblioteca'); // el avance de las descargas solo se muestra ahí
-  };
+  btn.onclick = () => requestDownloads(links, btn);
   return frag(el('section', { className: 'dl-card' },
     el('span', { className: 'type', style: '--tc: var(--t-audio)' }, icon('download')),
     el('div', { className: 'row-text' }, el('p', { textContent: many ? `Enlaces para descargar: ${what}` : `Enlace para descargar: ${what}` }),
       el('p', { className: 'muted', textContent: 'El avance se ve en Tu biblioteca; al terminar aparece en Inicio.' })),
     btn));
+}
+
+// requestDownloads pide las descargas (enlaces pegados o lo elegido en «Para descargar») y lleva a Tu biblioteca.
+async function requestDownloads(links, btn) {
+  btn.disabled = true;
+  let bad = 0, why = OFFLINE;
+  for (const l of links) { // de a uno: el servicio revisa el tope de la cola en cada pedido
+    const r = await api('/api/spotdl', json('POST', { url: l.url })).catch(() => null);
+    if (!r?.ok) { bad++; if (r) why = await r.text(); }
+  }
+  btn.disabled = false;
+  if (bad === links.length) return toast(why, { kind: 'warn' });
+  if (bad) toast(`${plural(bad, 'enlace no se pudo', 'enlaces no se pudieron')} pedir: ${why}`, { kind: 'warn', sticky: true });
+  else toast(links.length > 1 ? 'Quedaron pedidos. El avance lo ves aquí, en Tu biblioteca.' : 'Quedó pedido. El avance lo ves aquí, en Tu biblioteca.', { kind: 'ok' });
+  setQuery('');
+  go('musica', 'biblioteca'); // el avance de las descargas solo se muestra ahí
 }
 
 // Descargas de música (/api/spotdl): el avance se ve solo en Tu biblioteca.

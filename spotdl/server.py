@@ -30,6 +30,7 @@ import time
 import urllib.parse
 
 import links
+import search
 import youtube
 from library import drop_partial, filter_plan, index_library, join_artists, playlist_tracks
 from results import Feed, failures_from, outcome, song_names
@@ -658,6 +659,8 @@ class Service:
         self.settings = settings
         self.store = Store(settings.db_path, settings.keep_finished, settings.max_attempts)
         self.runner = Runner(settings, self.store)
+        # El buscador de la app: Spotify con la sesión que ya guardan las descargas, y YouTube Music de respaldo.
+        self.search = search.Search(kept=os.path.join(settings.state_dir, "cache", "palobox-spotify.json"))
         self._versions = None
         self._version_lock = threading.Lock()
 
@@ -762,6 +765,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if who:
                 self.send_json(200, self.service.store.jobs(*who))
             return
+        if path == "/search":
+            q = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("q") or [""])[0].strip()
+            if not 2 <= len(q) <= 100:
+                return self.send_json(400, {"error": "Escribe entre 2 y 100 caracteres para buscar."})
+            try:
+                return self.send_json(200, {"items": self.service.search(q)})
+            except search.Failed as exc:
+                return self.send_json(exc.code, {"error": str(exc)})
         self.send_json(404, {"error": "no encontrado"})
 
     def do_POST(self):

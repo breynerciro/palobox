@@ -98,7 +98,7 @@ async function renderView() {
 
   $('#searchbox').hidden = section !== 'buscar';
   if (section === 'buscar') {
-    $('#search').placeholder = offline.active ? 'Busca en tu música descargada' : 'Busca o pega un enlace'; // corto: el largo se desbordaba en el celular; aria-label dice de dónde
+    $('#search').placeholder = offline.active ? 'Busca en tu música descargada' : '¿Qué quieres escuchar?'; // corto: el largo se desbordaba en el celular; aria-label dice el resto
   }
   syncSearchBox(); // también al salir de Buscar: si no, el modo de búsqueda se queda puesto y esconde el avatar y el título
 
