@@ -163,12 +163,17 @@ PaloBox con el mismo nombre. «Descargar» hace el mismo
   si YouTube también tarda, 504; el detalle queda solo en el log. Las búsquedas se guardan 10 min (hasta
   200, por texto sin mayúsculas ni espacios de más) para que borrar y volver a escribir no consulte otra vez;
   los errores no se guardan.
-- **Carátulas**: el navegador nunca le pide nada a Spotify ni a Google (la CSP no cambia). La app (Go)
-  cambia cada `cover` por `/api/spotdl/cover/{clave}` (la clave es un hash de la URL) y la primera vez la
-  baja ella: solo por HTTPS, solo de `i.scdn.co`, `mosaic.scdn.co`, `image-cdn-ak`/`image-cdn-fa.spotifycdn.com`
-  (playlists), `lh3`/`yt3.googleusercontent.com` e `i.ytimg.com`, sin
-  seguir redirecciones, hasta 512 KB y solo si el contenido es una imagen. Quedan en
-  `.palobox/thumbs/descargas/` (unas 2000, las más viejas se borran) y se sirven con sesión, como las demás.
+- **Carátulas, igual que las de la biblioteca**: el navegador nunca le pide nada a Spotify ni a Google (la CSP
+  no cambia). La búsqueda trae la carátula más grande (en Spotify la de 640 px, la misma que spotDL guarda en
+  cada canción) y la app (Go) cambia cada `cover` por `/api/spotdl/cover/{clave}` (la clave es un hash de la
+  URL). La primera vez la app la baja: solo por HTTPS, solo de `i.scdn.co`, `mosaic.scdn.co`,
+  `image-cdn-ak`/`image-cdn-fa.spotifycdn.com` y `pickasso.spotifycdn.com` (playlists; las automáticas
+  «Mix», «Radio» y «This Is» vienen de este), `lh3`/`yt3.googleusercontent.com` e `i.ytimg.com`, sin seguir
+  redirecciones, hasta 512 KB y solo si el contenido es una imagen. De ahí sale la miniatura con
+  `media.Thumbs` como las de la biblioteca (JPEG de 400 px con vips, el mismo cupo de procesos), se borra el
+  original y se sirve igual que `music.Thumb` (con sesión, `private, max-age=86400`). Quedan como
+  `{clave}_t.jpg` en `.palobox/thumbs/descargas/`, aparte de las de la biblioteca (unas 2000; las más viejas
+  se borran).
 
 ## Enlaces de YouTube
 

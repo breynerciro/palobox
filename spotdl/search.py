@@ -78,10 +78,11 @@ def youtube_music():
     return YTMusic(requests_session=s)
 
 
-def cover(thumbs, size="width"):
-    """La primera imagen de al menos 100 px (la fila la pinta a 44)."""
-    thumbs = sorted((t for t in thumbs or [] if t.get("url")), key=lambda t: t.get(size) or 0)
-    return next((t["url"] for t in thumbs if (t.get(size) or 0) >= 100), thumbs[-1]["url"] if thumbs else "")
+def cover(thumbs):
+    """La más grande (en Spotify, la de 640 px): la app saca de ella su miniatura de 400 px igual que de la carátula de
+    640 que spotDL guarda en cada canción, así las de «Para descargar» quedan como las de la biblioteca."""
+    thumbs = [t for t in thumbs or [] if t.get("url")]
+    return max(thumbs, key=lambda t: t.get("width") or 0)["url"] if thumbs else ""
 
 
 def item(kind, title, artist, album, year, duration, art, url):

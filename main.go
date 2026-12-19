@@ -54,7 +54,7 @@ func open(data string) (*app, error) {
 		auth:   au,
 		admin:  &admin.Handler{DB: db, Data: data, Auth: au, Music: lib},
 		music:  lib,
-		spotdl: &spotdl.Handler{Full: lib.Full, Playlist: lib.ImportPlaylist, Covers: filepath.Join(data, ".palobox", "thumbs", "descargas")},
+		spotdl: &spotdl.Handler{Full: lib.Full, Playlist: lib.ImportPlaylist, Covers: media.Thumbs{Dir: filepath.Join(data, ".palobox", "thumbs", "descargas"), Sem: sem}},
 		jam:    &jam.Hub{Lookup: lib.ByPaths, More: lib.Suggest, Audio: lib.OpenStream, Alive: au.Alive, DB: db},
 	}, nil
 }

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"palobox/internal/httpx"
+	"palobox/internal/media"
 	"palobox/internal/module"
 )
 
@@ -29,7 +30,7 @@ type Handler struct {
 	Full   func() bool   // la biblioteca llegó a su tope de canciones: solo el administrador sigue descargando
 	// Playlist crea, a quien pidió la descarga, la playlist que terminó de bajar (una vez por trabajo).
 	Playlist func(owner, job, name string, paths []string)
-	Covers   string // carpeta de las carátulas de la búsqueda (ver Cover)
+	Covers   media.Thumbs // miniaturas de las carátulas de la búsqueda, en su propia carpeta (ver Cover)
 
 	mu   sync.Mutex
 	arts map[string]string // carátulas de la búsqueda aún sin bajar: clave -> URL de origen
@@ -171,15 +172,16 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, u httpx.User) e
 }
 
 // Carátulas de la búsqueda: el servidor las baja solo de estos hosts, por HTTPS, sin seguir redirecciones, y guarda
-// hasta coverKeep en disco (las más viejas se borran).
-// Las de playlists de Spotify vienen de spotifycdn.com o, las armadas con cuatro carátulas, de mosaic.scdn.co.
+// hasta coverKeep miniaturas en disco (las más viejas se borran).
+// Las de playlists de Spotify vienen de image-cdn-*.spotifycdn.com, las automáticas («Mix», «Radio», «This Is») de
+// pickasso.spotifycdn.com y las armadas con cuatro carátulas de mosaic.scdn.co.
 var coverHosts = map[string]bool{"i.scdn.co": true, "mosaic.scdn.co": true, "image-cdn-ak.spotifycdn.com": true, "image-cdn-fa.spotifycdn.com": true,
-	"lh3.googleusercontent.com": true, "yt3.googleusercontent.com": true, "i.ytimg.com": true}
+	"pickasso.spotifycdn.com": true, "lh3.googleusercontent.com": true, "yt3.googleusercontent.com": true, "i.ytimg.com": true}
 var coverKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var coverClient = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // Medido en el servidor: las carátulas de 640 px dentro del audio pesan 138 KB en promedio, 229 KB en el p95 y 329 KB
-// como máximo; las miniaturas de 400 px que sirve la app, unos 30 KB. La búsqueda pide la de 300 px.
+// como máximo; las miniaturas de 400 px que sirve la app, unos 30 KB. La búsqueda pide la de 640 px.
 const coverMax = 512 << 10
 const coverKeep = 2000
 
@@ -205,13 +207,15 @@ func (h *Handler) art(raw string) string {
 	return "/api/spotdl/cover/" + key
 }
 
-// Cover sirve una carátula de la búsqueda: la de disco o, la primera vez, la baja de su origen y la guarda.
+// Cover sirve una carátula de la búsqueda igual que music.Thumb las de la biblioteca: la miniatura JPEG de 400 px que
+// hace media.Thumbs (mismo cupo de procesos), servida con la misma caché. La primera vez baja el original, saca la
+// miniatura y lo borra: en disco solo queda la miniatura.
 func (h *Handler) Cover(w http.ResponseWriter, r *http.Request, u httpx.User) error {
 	key := r.PathValue("key")
-	if !coverKeyRe.MatchString(key) || h.Covers == "" {
+	if !coverKeyRe.MatchString(key) || h.Covers.Dir == "" {
 		return fs.ErrNotExist
 	}
-	dst := filepath.Join(h.Covers, key)
+	dst := h.Covers.Path(key, "t")
 	if _, err := os.Stat(dst); err != nil {
 		h.mu.Lock()
 		raw := h.arts[key]
@@ -219,47 +223,49 @@ func (h *Handler) Cover(w http.ResponseWriter, r *http.Request, u httpx.User) er
 		if !coverAllowed(raw) { // también la de una clave que no salió de una búsqueda
 			return fs.ErrNotExist
 		}
-		if err := h.fetchCover(raw, dst); err != nil {
+		if dst, err = h.fetchCover(key, raw); err != nil {
 			return err
 		}
 	}
-	w.Header().Set("Cache-Control", "private, max-age=86400") // como las demás carátulas (music.Thumb)
+	w.Header().Set("Cache-Control", "private, max-age=86400") // como music.Thumb
 	http.ServeFile(w, r, dst)
 	return nil
 }
 
-func (h *Handler) fetchCover(raw, dst string) error {
+// fetchCover baja el original y devuelve la ruta de su miniatura.
+func (h *Handler) fetchCover(key, raw string) (string, error) {
 	bad := httpx.Error(502, "No se pudo traer la carátula.")
 	res, err := coverClient.Get(raw)
 	if err != nil {
-		return bad
+		return "", bad
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, coverMax+1))
-	// Se mira el contenido, no la cabecera: solo se guarda si de verdad es una imagen.
+	// Se mira el contenido, no la cabecera: solo pasa a vips si de verdad es una imagen.
 	if err != nil || res.StatusCode != 200 || len(b) > coverMax || !strings.HasPrefix(http.DetectContentType(b), "image/") {
-		return bad
+		return "", bad
 	}
-	if err := os.MkdirAll(h.Covers, 0o755); err != nil {
-		return err
+	if err := os.MkdirAll(h.Covers.Dir, 0o755); err != nil {
+		return "", err
 	}
-	f, err := os.CreateTemp(h.Covers, ".nueva-*")
+	f, err := os.CreateTemp(h.Covers.Dir, ".original-*")
 	if err != nil {
-		return err
+		return "", err
 	}
+	defer os.Remove(f.Name())
 	_, err = f.Write(b)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil {
-		err = os.Rename(f.Name(), dst)
-	}
 	if err != nil {
-		os.Remove(f.Name())
-		return err
+		return "", err
 	}
-	trimCovers(h.Covers)
-	return nil
+	dst, err := h.Covers.Get(key, f.Name(), "image", "t")
+	if err != nil {
+		return "", err
+	}
+	trimCovers(h.Covers.Dir)
+	return dst, nil
 }
 
 // trimCovers deja las coverKeep más recientes; borra de a tandas para no listar la carpeta en cada carátula nueva.

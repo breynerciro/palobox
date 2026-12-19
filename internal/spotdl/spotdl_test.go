@@ -1,19 +1,37 @@
 package spotdl
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"palobox/internal/httpx"
+	"palobox/internal/media"
 	"palobox/internal/module"
 )
+
+// jpeg640 es una carátula de prueba como las de Spotify: JPEG de 640×640.
+func jpeg640(t *testing.T) string {
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, 640, 640)), nil); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func thumbs(t *testing.T) media.Thumbs {
+	return media.Thumbs{Dir: filepath.Join(t.TempDir(), "descargas"), Sem: make(chan struct{}, 2)}
+}
 
 func TestDownloadURL(t *testing.T) {
 	ok := map[string]string{
@@ -77,18 +95,20 @@ func (f *fakeCDN) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestCoverAllowed(t *testing.T) {
 	for raw, want := range map[string]bool{
-		"https://i.scdn.co/image/ab67616d00001e02":           true,
-		"https://yt3.googleusercontent.com/a=w120-h120":      true,
-		"https://image-cdn-ak.spotifycdn.com/image/ab67706c": true, // playlist
-		"https://spotifycdn.com.evil.example/image/x":        false,
-		"http://i.scdn.co/image/x":                           false, // solo HTTPS
-		"https://i.scdn.co.evil.example/image/x":             false,
-		"https://evil.example/i.scdn.co/x":                   false,
-		"https://i.scdn.co:8443/image/x":                     false,
-		"https://user@i.scdn.co/image/x":                     false,
-		"https://169.254.169.254/latest/meta-data":           false,
-		"https://localhost/x":                                false,
-		"":                                                   false,
+		"https://i.scdn.co/image/ab67616d00001e02":                                        true,
+		"https://yt3.googleusercontent.com/a=w120-h120":                                   true,
+		"https://image-cdn-ak.spotifycdn.com/image/ab67706c":                              true,  // playlist
+		"https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/artistmix/x/en": true,  // «Mix», «Radio», «This Is»
+		"https://otro.spotifycdn.com/image/x":                                             false, // sin comodines: solo los hosts de la lista
+		"https://spotifycdn.com.evil.example/image/x":                                     false,
+		"http://i.scdn.co/image/x":                                                        false, // solo HTTPS
+		"https://i.scdn.co.evil.example/image/x":                                          false,
+		"https://evil.example/i.scdn.co/x":                                                false,
+		"https://i.scdn.co:8443/image/x":                                                  false,
+		"https://user@i.scdn.co/image/x":                                                  false,
+		"https://169.254.169.254/latest/meta-data":                                        false,
+		"https://localhost/x":                                                             false,
+		"":                                                                                false,
 	} {
 		if coverAllowed(raw) != want {
 			t.Errorf("coverAllowed(%q) = %v", raw, !want)
@@ -100,17 +120,20 @@ func TestCoverAllowed(t *testing.T) {
 func TestSearchCovers(t *testing.T) {
 	side := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]string{
-			{"title": "Somos Dos", "cover": "https://i.scdn.co/image/300"},
+			{"title": "Somos Dos", "cover": "https://i.scdn.co/image/640"},
 			{"title": "Ajena", "cover": "https://evil.example/x.jpg"},
 			{"title": "Texto", "cover": "https://i.scdn.co/image/texto"},
 		}})
 	}))
 	defer side.Close()
-	cdn := &fakeCDN{body: "\xff\xd8\xff\xe0\x00\x10JFIF\x00"} // comienzo de un JPEG
+	if _, err := exec.LookPath("vipsthumbnail"); err != nil {
+		t.Skip("sin vipsthumbnail")
+	}
+	cdn := &fakeCDN{body: jpeg640(t)}
 	old := coverClient.Transport
 	coverClient.Transport = cdn
 	defer func() { coverClient.Transport = old }()
-	h := &Handler{Module: module.Module{Label: "x", URL: side.URL, Token: "t"}, Covers: filepath.Join(t.TempDir(), "covers")}
+	h := &Handler{Module: module.Module{Label: "x", URL: side.URL, Token: "t"}, Covers: thumbs(t)}
 	u := httpx.User{Name: "ana"}
 
 	rec := httptest.NewRecorder()
@@ -133,12 +156,17 @@ func TestSearchCovers(t *testing.T) {
 	if err != nil || rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "image/jpeg") || rec.Header().Get("Cache-Control") != "private, max-age=86400" {
 		t.Fatalf("carátula: %v %d %q", err, rec.Code, rec.Header())
 	}
+	// Como las de la biblioteca: la miniatura JPEG de 400 px, no la original de 640.
+	if cfg, format, err := image.DecodeConfig(rec.Body); err != nil || format != "jpeg" || cfg.Width != 400 || cfg.Height != 400 {
+		t.Fatalf("miniatura: %v %s %dx%d", err, format, cfg.Width, cfg.Height)
+	}
 	// La segunda vez sale de disco, sin volver a pedirla.
-	if _, err := cover(ok); err != nil || len(cdn.asked) != 1 || cdn.asked[0] != "https://i.scdn.co/image/300" {
+	if _, err := cover(ok); err != nil || len(cdn.asked) != 1 || cdn.asked[0] != "https://i.scdn.co/image/640" {
 		t.Fatalf("segunda vez: %v %v", err, cdn.asked)
 	}
-	if _, err := os.Stat(filepath.Join(h.Covers, strings.TrimPrefix(ok, "/api/spotdl/cover/"))); err != nil {
-		t.Fatal("no quedó en disco:", err)
+	// En disco solo queda la miniatura, con el nombre de las de la biblioteca (<clave>_t.jpg); la original se borra.
+	if left, _ := os.ReadDir(h.Covers.Dir); len(left) != 1 || left[0].Name() != strings.TrimPrefix(ok, "/api/spotdl/cover/")+"_t.jpg" {
+		t.Fatalf("en disco: %v", left)
 	}
 	// Una clave que no salió de una búsqueda (o de un host no permitido) no se baja.
 	for _, path := range []string{"/api/spotdl/cover/0123456789abcdef0123456789abcdef", "/api/spotdl/cover/../../etc"} {
@@ -179,13 +207,11 @@ func TestCoverMax(t *testing.T) {
 	old := coverClient.Transport
 	coverClient.Transport = cdn
 	defer func() { coverClient.Transport = old }()
-	h := &Handler{Covers: t.TempDir()}
-	dst := filepath.Join(h.Covers, "a")
-	if err := h.fetchCover("https://i.scdn.co/image/grande", dst); err == nil {
+	h := &Handler{Covers: thumbs(t)}
+	if _, err := h.fetchCover("0123456789abcdef0123456789abcdef", "https://i.scdn.co/image/grande"); err == nil {
 		t.Fatal("aceptó una carátula de más de 512 KB")
 	}
-	cdn.body = cdn.body[:coverMax]
-	if err := h.fetchCover("https://i.scdn.co/image/justa", dst); err != nil {
-		t.Fatal("rechazó una de 512 KB justos:", err)
+	if len(cdn.asked) != 1 {
+		t.Fatalf("pedidas: %v", cdn.asked)
 	}
 }

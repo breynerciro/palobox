@@ -80,9 +80,9 @@ class SpotifyTest(unittest.TestCase):
         items = search.Search(sp, yt)("Bomba  Estéreo")
         self.assertEqual(items, [
             {"kind": "track", "title": "Somos Dos", "artist": "Bomba Estéreo, Rawayana", "album": "Amanecer", "year": "", "duration": 239,
-             "cover": "https://i.scdn.co/image/300", "url": "https://open.spotify.com/track/35u3Isd3DuXKAEC7JCC0lB"},
+             "cover": "https://i.scdn.co/image/640", "url": "https://open.spotify.com/track/35u3Isd3DuXKAEC7JCC0lB"},
             {"kind": "album", "title": "ASTROPICAL", "artist": "Bomba Estéreo, Rawayana", "album": "ASTROPICAL", "year": "2025", "duration": 0,
-             "cover": "https://i.scdn.co/image/300", "url": "https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl"},
+             "cover": "https://i.scdn.co/image/640", "url": "https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl"},
             {"kind": "playlist", "title": "This Is Bomba Estéreo", "artist": "Spotify", "album": "", "year": "", "duration": 0,
              "cover": "https://image-cdn-ak.spotifycdn.com/image/ab67706f", "url": "https://open.spotify.com/playlist/37i9dQZF1DZ06evO2ZpGiQ"},
             {"kind": "playlist", "title": "Sin dueño ni carátula", "artist": "", "album": "", "year": "", "duration": 0,
