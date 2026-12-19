@@ -49,7 +49,11 @@ func (l *Library) build() (*snapshot, error) {
 	for i := range s.tracks {
 		t := &s.tracks[i]
 		t.text, t.titleText = normOf(t.Title+" "+t.Artist+" "+t.Album), normOf(t.Title)
-		s.have[haveKey(t.Artist, t.Title)] = true
+		// Los M4A unen los artistas con «/» (join_artists) y los MP3 con «, »: cuenta cualquiera, y el nombre entero
+		// por si lleva «/» («AC/DC»), como hace el servicio de descargas (spotdl/library.py).
+		for _, a := range append(strings.Split(strings.ReplaceAll(t.Artist, ", ", "/"), "/"), t.Artist) {
+			s.have[haveKey(a, t.Title)] = true
+		}
 	}
 	if s.fresh, err = l.tracks(`ORDER BY t.mtime DESC, t.path LIMIT 40`); err != nil {
 		return nil, err
@@ -137,7 +141,7 @@ func haveKey(artist, title string) string {
 	return fold(first) + "\n" + fold(title)
 }
 
-// Has dice si la biblioteca ya tiene esa canción (ver haveKey); para marcarla al abrir un álbum o playlist por bajar.
+// Has dice si la biblioteca ya tiene esa canción (ver haveKey): el primer artista de Spotify contra cualquiera de la biblioteca; para marcarla al abrir un álbum o playlist por bajar.
 func (l *Library) Has(artist, title string) bool {
 	s, err := l.snap()
 	return err == nil && s.have[haveKey(artist, title)]

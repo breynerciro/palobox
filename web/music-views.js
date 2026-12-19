@@ -373,7 +373,8 @@ async function resultsView(q) {
 function webResults(q, signal, mine, lists) {
   const box = el('section', {});
   const key = (artist, title) => `${fold(artist.split(', ')[0])}\n${fold(title)}`; // el servicio junta los artistas con «, »
-  const have = new Set(mine.map(([a, t]) => key(a || '', t || '')));
+  // Lo local puede unir los artistas con «/» (M4A) o «, » (MP3): cuenta cualquiera, y el nombre entero («AC/DC»).
+  const have = new Set(mine.flatMap(([a = '', t = '']) => [...a.split(/, |\//), a].map((x) => key(x, t))));
   const haveList = new Set(lists.map((n) => fold(n || '')));
   (async () => {
     await new Promise((ok) => setTimeout(ok, 600)); // Spotify no se consulta por cada letra: solo al dejar de escribir

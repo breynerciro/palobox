@@ -223,6 +223,16 @@ func TestHas(t *testing.T) {
 	if l.Has("Otro, "+ar, title) || l.Has(ar, title+" 2") {
 		t.Fatal("reconoce una que no está")
 	}
+	// Los M4A unen los artistas con «/»: Spotify manda «Rodolfo Aicardi, Los Hispanos» y el archivo dice «Rodolfo Aicardi/Los Hispanos».
+	if _, err := l.DB.Exec(`UPDATE tracks SET artist = 'Rodolfo Aicardi/Los Hispanos', title = 'Cariñito' WHERE rowid = 1`); err != nil {
+		t.Fatal(err)
+	}
+	l.rebuild()
+	for _, a := range []string{"Rodolfo Aicardi, Los Hispanos", "Los Hispanos", "rodolfo aicardi"} {
+		if !l.Has(a, "Carinito") {
+			t.Fatalf("no reconoce %q — Cariñito con los artistas unidos por «/»", a)
+		}
+	}
 }
 
 // Las sugerencias siguen a las semillas: primero su género sin importar el idioma, luego su familia y las afines,
