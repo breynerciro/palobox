@@ -165,10 +165,20 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, u httpx.User) e
 	if err := h.Module.Do(u, "GET", "/search?q="+url.QueryEscape(r.URL.Query().Get("q")), nil, &out); err != nil {
 		return err
 	}
+	// Las canciones que ya están se quitan aquí: la interfaz solo conoce lo local que coincide con el texto buscado
+	// (al buscar «Pastor López» no sabe que «Cariñito» de Rodolfo Aicardi ya está).
+	keep := out.Items[:0]
 	for _, it := range out.Items {
+		artist, _ := it["artist"].(string)
+		title, _ := it["title"].(string)
+		if it["kind"] == "track" && h.Has != nil && h.Has(artist, title) {
+			continue
+		}
 		raw, _ := it["cover"].(string)
 		it["cover"] = h.art(raw)
+		keep = append(keep, it)
 	}
+	out.Items = keep
 	return httpx.WriteJSON(w, 200, out)
 }
 

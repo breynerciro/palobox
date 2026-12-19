@@ -116,6 +116,31 @@ func TestCoverAllowed(t *testing.T) {
 	}
 }
 
+// La búsqueda quita las canciones que ya están en la biblioteca, aunque no coincidan con el texto buscado.
+func TestSearchHas(t *testing.T) {
+	side := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]string{
+			{"kind": "track", "artist": "Rodolfo Aicardi, Los Hispanos", "title": "Cariñito"},
+			{"kind": "track", "artist": "Pastor Lopez", "title": "El Hijo Ausente"},
+			{"kind": "album", "artist": "Rodolfo Aicardi", "title": "Cariñito"},
+		}})
+	}))
+	defer side.Close()
+	has := func(artist, title string) bool {
+		return artist == "Rodolfo Aicardi, Los Hispanos" && title == "Cariñito"
+	}
+	h := &Handler{Module: module.Module{Label: "x", URL: side.URL, Token: "t"}, Has: has}
+	rec := httptest.NewRecorder()
+	if err := h.Search(rec, httptest.NewRequest("GET", "/api/spotdl/search?q=pastor", nil), httpx.User{Name: "ana"}); err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ Items []map[string]string }
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	if len(out.Items) != 2 || out.Items[0]["title"] != "El Hijo Ausente" || out.Items[1]["kind"] != "album" {
+		t.Fatalf("resultados: %v", out.Items)
+	}
+}
+
 // La búsqueda devuelve carátulas como ruta propia; el servidor solo baja las de hosts permitidos y si son imágenes.
 func TestSearchCovers(t *testing.T) {
 	side := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
