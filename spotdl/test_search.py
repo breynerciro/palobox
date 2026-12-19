@@ -12,7 +12,14 @@ ART = {"sources": [{"url": "https://i.scdn.co/image/640", "width": 640}, {"url":
                    {"url": "https://i.scdn.co/image/300", "width": 300}]}
 BOMBA = {"items": [{"profile": {"name": "Bomba Estéreo"}}, {"profile": {"name": "Rawayana"}}]}
 # Lo que responde searchDesktop (recortado a lo que se usa), como llegó en una búsqueda real.
+AVATAR = {"avatarImage": {"sources": [{"url": "https://i.scdn.co/image/a640", "width": 640}, {"url": "https://i.scdn.co/image/a160", "width": 160}]}}
 SPOTIFY = {"data": {"searchV2": {
+    "artists": {"items": [
+        {"data": {"__typename": "Artist", "profile": {"name": "Bomba Estéreo"}, "uri": "spotify:artist:5n9bMYfz9qss2VOW89EVs2", "visuals": AVATAR}},
+        {"data": {"__typename": "Artist", "profile": {"name": "Sin foto"}, "uri": "spotify:artist:0000000000000000000001"}},
+        {"data": {"__typename": "Artist", "profile": {"name": "Id corto"}, "uri": "spotify:artist:abc"}},
+        {"data": {"__typename": "Artist", "profile": {"name": "De más"}, "uri": "spotify:artist:0000000000000000000002"}},
+    ]},
     "tracksV2": {"items": [
         {"item": {"data": {"__typename": "Track", "name": "Somos Dos", "uri": "spotify:track:35u3Isd3DuXKAEC7JCC0lB", "artists": BOMBA,
                            "duration": {"totalMilliseconds": 239500}, "albumOfTrack": {"name": "Amanecer", "coverArt": ART}}}},
@@ -47,6 +54,19 @@ LIST_RAW = {"data": {"playlistV2": {"__typename": "Playlist", "name": "This Is B
                                         {"itemV2": {"data": {"__typename": "Episode", "name": "Un pódcast", "uri": "spotify:episode:0000000000000000000001"}}},
                                     ]}}}}
 
+# queryArtistOverview (recortado a lo que se usa), como llegó de Spotify: las carátulas de topTracks no traen el ancho.
+def lanzamiento(i, year):
+    return {"releases": {"items": [{"name": f"Disco {i}", "uri": f"spotify:album:{i:022d}", "date": {"year": year}, "coverArt": ART}]}}
+
+
+ARTIST_RAW = {"data": {"artistUnion": {"__typename": "Artist", "profile": {"name": "Bomba Estéreo"}, "visuals": AVATAR, "discography": {
+    "topTracks": {"items": [{"track": {**pista(7), "albumOfTrack": {"coverArt": {"sources": [{"url": "https://i.scdn.co/image/300"},
+                                                                                             {"url": "https://i.scdn.co/image/640"}]}}}},
+                            {"track": {"name": "Sin id", "uri": "x"}}]},
+    "albums": {"totalCount": 9, "items": [lanzamiento(1, 2025), lanzamiento(2, 2023)]},
+    "singles": {"totalCount": 42, "items": [lanzamiento(3, 2026)]},
+}}}}
+
 
 THUMBS = [{"url": "https://yt3.googleusercontent.com/a=w60-h60", "width": 60}, {"url": "https://yt3.googleusercontent.com/a=w120-h120", "width": 120}]
 SONG = {"title": "To My Love", "videoId": "9aoBANSuuZ4", "artists": [{"name": "Bomba Estéreo", "id": "x"}],
@@ -58,7 +78,7 @@ ALBUM = {"title": "ASTROPICAL", "browseId": "MPREb_Vr3FvpXjogY", "playlistId": "
 class Spotify:
     def __init__(self, raw=SPOTIFY, fail=None, hold=None, lists=None):
         self.raw, self.fail, self.hold, self.calls = raw, fail, hold, []
-        self.lists = lists or {"album": ALBUM_RAW, "playlist": LIST_RAW}
+        self.lists = lists or {"album": ALBUM_RAW, "playlist": LIST_RAW, "artist": ARTIST_RAW}
 
     def tracks(self, kind, sid):
         self.calls.append((kind, sid))
@@ -106,6 +126,11 @@ class SpotifyTest(unittest.TestCase):
         sp, yt = Spotify(), Falso()
         items = search.Search(sp, yt)("Bomba  Estéreo")
         self.assertEqual(items, [
+            # Hasta ARTISTS (3) de la respuesta; «Id corto» no pasa por links.clean_url.
+            {"kind": "artist", "title": "Bomba Estéreo", "artist": "", "album": "", "year": "", "duration": 0,
+             "cover": "https://i.scdn.co/image/a640", "url": "https://open.spotify.com/artist/5n9bMYfz9qss2VOW89EVs2"},
+            {"kind": "artist", "title": "Sin foto", "artist": "", "album": "", "year": "", "duration": 0,
+             "cover": "", "url": "https://open.spotify.com/artist/0000000000000000000001"},
             {"kind": "track", "title": "Somos Dos", "artist": "Bomba Estéreo, Rawayana", "album": "Amanecer", "year": "", "duration": 239,
              "cover": "https://i.scdn.co/image/640", "url": "https://open.spotify.com/track/35u3Isd3DuXKAEC7JCC0lB"},
             {"kind": "album", "title": "ASTROPICAL", "artist": "Bomba Estéreo, Rawayana", "album": "ASTROPICAL", "year": "2025", "duration": 0,
@@ -210,6 +235,23 @@ class PreviewTest(unittest.TestCase):
                          ("playlist", "This Is Bomba Estéreo", "Spotify", 50, "https://pickasso.spotifycdn.com/image/x"))
         self.assertEqual([(t["title"], t["album"], t["duration"], t["cover"]) for t in pl["tracks"]], [("Canción 3", "Amanecer", 61, "https://i.scdn.co/image/640")])
 
+    def test_artista_con_populares_albumes_y_sencillos(self):
+        sp = Spotify()
+        ar = search.Search(sp, Falso()).preview("https://open.spotify.com/intl-es/artist/5n9bMYfz9qss2VOW89EVs2?si=x")
+        self.assertEqual(sp.calls, [("artist", "5n9bMYfz9qss2VOW89EVs2")])
+        self.assertEqual((ar["kind"], ar["title"], ar["cover"], ar["url"], ar["total"]),
+                         ("artist", "Bomba Estéreo", "https://i.scdn.co/image/a640", "https://open.spotify.com/artist/5n9bMYfz9qss2VOW89EVs2", 1))
+        self.assertEqual(ar["tracks"], [{"kind": "track", "title": "Canción 7", "artist": "Bomba Estéreo, Rawayana", "album": "", "year": "",
+                                         "duration": 200, "cover": "https://i.scdn.co/image/640", "url": "https://open.spotify.com/track/0000000000000000000007"}])
+        self.assertEqual(ar["albums"][0], {"kind": "album", "title": "Disco 1", "artist": "Bomba Estéreo", "album": "Disco 1", "year": "2025", "duration": 0,
+                                           "cover": "https://i.scdn.co/image/640", "url": "https://open.spotify.com/album/0000000000000000000001"})
+        self.assertEqual([(a["title"], a["year"]) for a in ar["albums"]], [("Disco 1", "2025"), ("Disco 2", "2023")])
+        self.assertEqual([a["title"] for a in ar["singles"]], ["Disco 3"])
+        gone = Spotify(lists={"artist": {"data": {"artistUnion": {"__typename": "NotFound"}}}})
+        with self.assertRaises(search.Failed) as cm:
+            search.Search(gone, Falso()).preview("https://open.spotify.com/artist/5n9bMYfz9qss2VOW89EVs2")
+        self.assertEqual(cm.exception.code, 404)
+
     def test_tope_de_canciones(self):
         many = {"data": {"albumUnion": {**ALBUM_RAW["data"]["albumUnion"], "tracksV2": {"totalCount": 300, "items": [{"track": pista(i)} for i in range(250)]}}}}
         with mock.patch("search.TRACKS", 200):
@@ -219,7 +261,7 @@ class PreviewTest(unittest.TestCase):
     def test_solo_albumes_y_playlists_de_spotify(self):
         sp = Spotify()
         s = search.Search(sp, Falso())
-        for url in ("https://open.spotify.com/track/35u3Isd3DuXKAEC7JCC0lB", "https://open.spotify.com/artist/06HL4z0CvFAxyc27GXpf02",
+        for url in ("https://open.spotify.com/track/35u3Isd3DuXKAEC7JCC0lB",
                     "https://www.youtube.com/playlist?list=OLAK5uy_mvW4XcpUMga7Qt_8rvJ06wYDYkcVIef1Q", "https://evil.example/album/21U3vjlzUXb642LW0Ventl", "", None):
             with self.assertRaises(search.Failed) as cm:
                 s.preview(url)

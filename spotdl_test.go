@@ -46,7 +46,8 @@ func (f *fakeSpotdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/preview":
 		f.lastGet = r.URL.Query().Get("url")
 		json.NewEncoder(w).Encode(map[string]any{"kind": "album", "title": "Amanecer", "cover": "https://i.scdn.co/image/640", "total": 12, "url": f.lastGet,
-			"tracks": []map[string]any{{"title": "Fuego", "artist": "Bomba Estéreo", "cover": "https://i.scdn.co/image/640"}, {"title": "Otra", "artist": "Bomba Estéreo", "cover": "https://evil.example/x.jpg"}}})
+			"tracks": []map[string]any{{"title": "Fuego", "artist": "Bomba Estéreo", "cover": "https://i.scdn.co/image/640"}, {"title": "Otra", "artist": "Bomba Estéreo", "cover": "https://evil.example/x.jpg"}},
+			"singles": []map[string]any{{"title": "Quiero", "cover": "https://i.scdn.co/image/s640"}}})
 	case r.Method == "POST" && r.URL.Path == "/jobs":
 		var in struct{ URL string }
 		json.NewDecoder(r.Body).Decode(&in)
@@ -229,6 +230,7 @@ func TestSpotdlAbrir(t *testing.T) {
 			Title, Cover string
 			Have         bool
 		}
+		Singles []struct{ Cover string }
 	}
 	json.NewDecoder(res.Body).Decode(&out)
 	res.Body.Close()
@@ -237,6 +239,9 @@ func TestSpotdlAbrir(t *testing.T) {
 	}
 	if !strings.HasPrefix(out.Cover, "/api/spotdl/cover/") || out.Tracks[0].Cover != out.Cover || out.Tracks[1].Cover != "" {
 		t.Fatalf("carátulas: %q %+v", out.Cover, out.Tracks)
+	}
+	if len(out.Singles) != 1 || !strings.HasPrefix(out.Singles[0].Cover, "/api/spotdl/cover/") || out.Singles[0].Cover == out.Cover {
+		t.Fatalf("carátulas de los sencillos de un artista: %+v", out.Singles)
 	}
 	if !out.Tracks[0].Have || out.Tracks[1].Have {
 		t.Fatalf("en la biblioteca: %+v", out.Tracks)

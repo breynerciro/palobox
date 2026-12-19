@@ -182,7 +182,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, u httpx.User) e
 	return httpx.WriteJSON(w, 200, out)
 }
 
-// Preview abre un álbum o playlist de Spotify de «Para descargar»: sus canciones (hasta 200; total dice cuántas son),
+// Preview abre un álbum, playlist o artista de Spotify de «Para descargar»: sus canciones (hasta 200; total dice cuántas son),
 // cada una con have si ya está en la biblioteca. Se marca aquí porque la interfaz solo tiene álbumes y artistas en
 // memoria, no las canciones. El servicio valida el enlace; las carátulas salen por Cover, como en Search.
 func (h *Handler) Preview(w http.ResponseWriter, r *http.Request, u httpx.User) error {
@@ -204,6 +204,16 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request, u httpx.User) 
 			artist, _ := t["artist"].(string)
 			title, _ := t["title"].(string)
 			t["have"] = h.Has != nil && h.Has(artist, title)
+		}
+	}
+	// Los álbumes y sencillos de un artista: solo la carátula; se abren como cualquier álbum.
+	for _, key := range []string{"albums", "singles"} {
+		list, _ := out[key].([]any)
+		for _, x := range list {
+			if a, ok := x.(map[string]any); ok {
+				raw, _ := a["cover"].(string)
+				a["cover"] = h.art(raw)
+			}
 		}
 	}
 	return httpx.WriteJSON(w, 200, out)

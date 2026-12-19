@@ -25,7 +25,7 @@ export function greeting() {
 }
 
 // musicView reparte según la ruta: #/musica, /buscar, /biblioteca, /album/…, /artista/…, /playlist/id, /gustan,
-// /descargar/album|playlist/id (uno de Spotify, para ver qué trae antes de bajarlo).
+// /descargar/album|playlist|artist/id (uno de Spotify, para ver qué trae antes de bajarlo).
 export function musicView(path) {
   const [kind, ...rest] = path.split('/');
   const arg = rest.join('/');
@@ -381,26 +381,33 @@ function webResults(q, signal, mine, lists) {
     if (signal.aborted || !box.isConnected || $('#search').value.trim() !== q) return;
     const r = await api(`/api/spotdl/search?q=${encodeURIComponent(q)}`, { signal }).catch(() => null);
     const items = r?.ok ? (await r.json().catch(() => ({}))).items || [] : [];
-    const rows = items.filter((x) => (x.kind === 'playlist' ? !haveList.has(fold(x.title)) : !have.has(key(x.artist, x.title)))).map((x) => {
-      const album = x.kind === 'album', list = x.kind === 'playlist';
-      const art = cover(null, { small: true });
-      if (x.cover) art.append(lazyImg(x.cover));
-      const btn = el('button', { className: 'btn secondary' }, icon('download'), el('span', { className: 'wide', textContent: 'Descargar' }));
-      btn.setAttribute('aria-label', `Descargar ${list ? 'la playlist ' : ''}${joinText(x.title, x.artist)}`);
-      btn.onclick = () => requestDownloads([{ url: x.url }], btn);
-      const text = [art, el('div', { className: 'row-text' }, el('p', { className: 'ellipsis', textContent: x.title }),
-        el('p', { className: 'muted ellipsis', textContent: joinText(album ? 'Álbum' : list ? 'Playlist' : 'Canción', x.artist, album && x.year) }))];
-      // Un álbum o playlist de Spotify se abre para ver sus canciones; los de YouTube Music (respaldo) no.
-      const open = SPOTIFY_LIST.exec(x.url);
-      return el('li', { className: 'row-wrap' }, open ? el('a', { className: 'row', href: href('musica', `descargar/${open[1]}/${open[2]}`) }, text)
-        : el('div', { className: 'row static' }, text), btn);
-    });
+    const rows = items.filter((x) => (x.kind === 'playlist' ? !haveList.has(fold(x.title)) : !have.has(key(x.artist, x.title)))).map((x) => webRow(x));
     if (rows.length && !signal.aborted) box.replaceChildren(heading('Para descargar'), el('ul', { className: 'list' }, rows));
   })();
   return box;
 }
 
-const SPOTIFY_LIST = /^https:\/\/open\.spotify\.com\/(album|playlist)\/([A-Za-z0-9]{16,40})$/;
+// webRow: un resultado de Spotify o YouTube Music (canción, álbum, playlist o artista) con su botón Descargar. sub: la
+// segunda línea, si no es la de siempre. Un artista no trae botón: su discografía entera es demasiado; se abre y se elige.
+function webRow(x, sub) {
+  const album = x.kind === 'album', list = x.kind === 'playlist', artist = x.kind === 'artist';
+  const art = cover(null, { small: true, round: artist, glyph: artist ? 'user' : 'music' });
+  if (x.cover) art.append(lazyImg(x.cover));
+  let btn = null;
+  if (!artist) {
+    btn = el('button', { className: 'btn secondary' }, icon('download'), el('span', { className: 'wide', textContent: 'Descargar' }));
+    btn.setAttribute('aria-label', `Descargar ${list ? 'la playlist ' : ''}${joinText(x.title, x.artist)}`);
+    btn.onclick = () => requestDownloads([{ url: x.url }], btn);
+  }
+  const text = [art, el('div', { className: 'row-text' }, el('p', { className: 'ellipsis', textContent: x.title }),
+    el('p', { className: 'muted ellipsis', textContent: sub ?? joinText(album ? 'Álbum' : list ? 'Playlist' : artist ? 'Artista' : 'Canción', x.artist, album && x.year) }))];
+  // Un álbum, playlist o artista de Spotify se abre para ver qué trae; los de YouTube Music (respaldo) no.
+  const open = SPOTIFY_LIST.exec(x.url);
+  return el('li', { className: 'row-wrap' }, open ? el('a', { className: 'row', href: href('musica', `descargar/${open[1]}/${open[2]}`) }, text)
+    : el('div', { className: 'row static' }, text), btn);
+}
+
+const SPOTIFY_LIST = /^https:\/\/open\.spotify\.com\/(album|playlist|artist)\/([A-Za-z0-9]{16,40})$/;
 
 // previewView: un álbum o playlist de Spotify abierto desde «Para descargar», para ver qué trae antes de bajarlo, entero
 // o canción por canción. El servidor marca las que ya están (have): aquí no están las canciones de la biblioteca, solo
@@ -408,8 +415,8 @@ const SPOTIFY_LIST = /^https:\/\/open\.spotify\.com\/(album|playlist)\/([A-Za-z0
 async function previewView(arg) {
   const url = `https://open.spotify.com/${arg}`;
   if (!SPOTIFY_LIST.test(url)) return gone('Esta página no existe');
-  const album = arg.startsWith('album/');
-  const what = album ? 'el álbum' : 'la playlist';
+  const album = arg.startsWith('album/'), artist = arg.startsWith('artist/');
+  const what = album ? 'el álbum' : artist ? 'el artista' : 'la playlist';
   const back = linkBtn('Volver a Buscar', href('musica', 'buscar'), 'search');
   if (offline.active) return empty('alert', `No se puede abrir ${what}`, 'Sin conexión no se ve lo que hay para descargar.', back);
   const r = await api(`/api/spotdl/preview?url=${encodeURIComponent(url)}`).catch(() => null);
@@ -419,6 +426,7 @@ async function previewView(arg) {
     return empty('alert', `No se pudo abrir ${what}`, why === 'no encontrado' ? 'Las descargas no están activadas en este servidor.' : why || 'Intenta de nuevo en un momento.', back);
   }
   const d = await r.json();
+  if (artist) return artistPreview(d);
   const art = cover(null);
   if (d.cover) art.append(lazyImg(d.cover));
   const all = el('button', { className: 'btn primary' }, icon('download'), 'Descargar todo');
@@ -445,6 +453,24 @@ async function previewView(arg) {
     meta: [d.artist, album && d.year, songs(d.total || d.tracks.length)],
     body: frag(rows.length ? el('ul', { className: 'list preview' }, rows) : note('No se ven sus canciones, pero Descargar todo las baja.', 'first'),
       more > 0 && note(`Y ${plural(more, 'canción más', 'canciones más')}: se bajan con Descargar todo.`, 'first')),
+  });
+}
+
+// artistPreview: un artista de Spotify (previewView): sus canciones populares, álbumes y sencillos, para bajar lo que se
+// quiera. Los álbumes se abren como cualquiera de «Para descargar». Sin «Descargar todo»: serían decenas de lanzamientos.
+function artistPreview(d) {
+  const art = cover(null, { round: true, glyph: 'user' });
+  if (d.cover) art.append(lazyImg(d.cover));
+  const list = (xs, sub) => el('ul', { className: 'list' }, xs.map((x) => webRow(x, sub(x))));
+  const top = d.tracks.filter((t) => !t.have);
+  const body = frag(
+    top.length > 0 && frag(heading('Populares'), list(top, (t) => joinText(t.artist, t.duration && clock(t.duration)))),
+    d.albums?.length > 0 && frag(heading('Álbumes'), list(d.albums, (a) => a.year)),
+    d.singles?.length > 0 && frag(heading('Sencillos y EP'), list(d.singles, (a) => a.year)));
+  return page({
+    label: 'Artista', title: d.title, art, tracks: [], play: false,
+    meta: [plural((d.albums?.length || 0) + (d.singles?.length || 0), 'lanzamiento', 'lanzamientos')],
+    body: body.childNodes.length ? body : note('Spotify no muestra nada de este artista para descargar.', 'first'),
   });
 }
 

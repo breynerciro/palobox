@@ -789,7 +789,7 @@ for i, u in enumerate(songs, 1):
         self.service.search = search.Search(Spotify(), Falso())
         code, body = self.request("GET", "/search?q=" + urllib.parse.quote("bomba estéreo"))
         self.assertEqual(code, 200)
-        self.assertEqual([x["kind"] for x in body["items"]], ["track", "album", "playlist", "playlist", "playlist"])
+        self.assertEqual([x["kind"] for x in body["items"]], ["artist", "artist", "track", "album", "playlist", "playlist", "playlist"])
         # El enlace de cada resultado entra a la cola como uno pegado (de a uno: el tope de la prueba es 1).
         for x in body["items"][:3]:
             code, job = self.request("POST", "/jobs", {"url": x["url"]})

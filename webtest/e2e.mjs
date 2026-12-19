@@ -302,7 +302,9 @@ try {
     await type(probe);
     await until(section, 'la sección «Para descargar»', 20000);
     const rows = await js(`return [...(${section}).querySelectorAll('li')].map((li) => ({ sub: li.querySelector('.muted')?.textContent, label: li.querySelector('button')?.getAttribute('aria-label'), btn: li.querySelector('button')?.textContent }))`);
-    must(rows.length && rows.every((r) => /^Descargar /.test(r.label || '') && r.btn === 'Descargar'), `filas sin botón o sin aria-label: ${JSON.stringify(rows.slice(0, 3))}`);
+    const artists = rows.filter((r) => r.sub === 'Artista');
+    must(artists.every((r) => !r.btn) && (!artists.length || rows.indexOf(artists[0]) === 0), `los artistas van primero y sin botón: ${JSON.stringify(rows.slice(0, 4))}`);
+    must(rows.length > artists.length && rows.filter((r) => r.sub !== 'Artista').every((r) => /^Descargar /.test(r.label || '') && r.btn === 'Descargar'), `filas sin botón o sin aria-label: ${JSON.stringify(rows.slice(0, 3))}`);
     must(rows.filter((r) => r.sub.startsWith('Playlist')).every((r) => r.label.startsWith('Descargar la playlist ')), 'una playlist no lo dice en su aria-label');
     // Las carátulas: rutas propias, y cargan (las diferidas, al llegar a la vista).
     await js(`(${section}).scrollIntoView()`);
@@ -314,7 +316,7 @@ try {
     must(outside.length === 0, `la página pidió fuera de PaloBox: ${outside[0]}`);
     if (mobile) must(await js(`return document.documentElement.scrollWidth <= innerWidth`), 'la vista se desborda a lo ancho');
     await shot('buscar-descargar');
-    const kinds = ['Canción', 'Álbum', 'Playlist'].map((k) => `${rows.filter((r) => r.sub.startsWith(k)).length} ${k.toLowerCase()}`).join(', ');
+    const kinds = ['Artista', 'Canción', 'Álbum', 'Playlist'].map((k) => `${rows.filter((r) => r.sub.startsWith(k)).length} ${k.toLowerCase()}`).join(', ');
 
     // Un álbum y una playlist de Spotify se abren para ver sus canciones (el botón de la fila sigue siendo Descargar);
     // una canción suelta no. «atrás» vuelve a la búsqueda.
@@ -336,6 +338,24 @@ try {
       await shot('descargar-' + (kind === 'Álbum' ? 'album' : 'playlist'));
       await js(`history.back()`);
       await until(section, 'la búsqueda al volver atrás', 20000);
+      opened++;
+    }
+    // Un artista se abre con sus populares, álbumes y sencillos; cada fila con su Descargar, sin «Descargar todo».
+    const artistLink = await js(`const a = [...(${section}).querySelectorAll('li')].find((li) => li.querySelector('.muted').textContent === 'Artista')?.querySelector('a.row'); a?.click(); return a?.getAttribute('href')`);
+    if (artistLink) {
+      await until(`location.hash === ${JSON.stringify(artistLink)} && document.querySelector('#view .hero-label')?.textContent === 'Artista'`, 'la página del artista', 20000);
+      const ap = await js(`const v = document.querySelector('#view');
+        return { meta: v.querySelector('.hero-meta').textContent, all: v.querySelectorAll('.actions button').length, heads: [...v.querySelectorAll('h2')].map((h) => h.textContent),
+          rows: [...v.querySelectorAll('li')].map((li) => li.querySelector('button')?.getAttribute('aria-label')) }`);
+      must(/\d+ lanzamiento/.test(ap.meta) && ap.all === 0, `cabecera del artista: ${JSON.stringify(ap)}`);
+      must(ap.heads.includes('Álbumes') || ap.heads.includes('Sencillos y EP'), `el artista sin álbumes: ${JSON.stringify(ap.heads)}`);
+      must(ap.rows.length && ap.rows.every((l) => /^Descargar /.test(l || '')), `filas del artista sin Descargar: ${JSON.stringify(ap.rows.slice(0, 3))}`);
+      await until(`[...document.querySelectorAll('#view img')].some((i) => i.naturalWidth > 0)`, 'la foto del artista', 15000);
+      must(await js(`return [...document.querySelectorAll('#view img')].every((i) => i.getAttribute('src').startsWith('/api/spotdl/cover/'))`), 'una carátula del artista no pasa por PaloBox');
+      if (mobile) must(await js(`return document.documentElement.scrollWidth <= innerWidth`), 'la página del artista se desborda a lo ancho');
+      await shot('descargar-artista');
+      await js(`history.back()`);
+      await until(section, 'la búsqueda al volver del artista', 20000);
       opened++;
     }
     const outside2 = await js(`return performance.getEntriesByType('resource').map((e) => e.name).filter((u) => /scdn\\.co|spotifycdn|googleusercontent|ytimg/.test(u))`);

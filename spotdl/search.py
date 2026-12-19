@@ -1,12 +1,13 @@
 """Búsqueda de texto para el buscador de la app: lo que aún no está en la biblioteca, para bajarlo sin pegar el enlace.
 
 Primero en Spotify, con la misma sesión del reproductor web que spotDL (sin credenciales) y que spotdl_fast.py
-guarda en palobox-spotify.json: una consulta (searchDesktop) trae canciones, álbumes y playlists. Si Spotify falla o tarda,
+guarda en palobox-spotify.json: una consulta (searchDesktop) trae artistas, canciones, álbumes y playlists. Si Spotify falla o tarda,
 se busca en YouTube Music (ytmusicapi, que llega con spotDL). Cada resultado trae un enlace que links.clean_url ya
 acepta, así que «Descargar» va por el mismo camino que un enlace pegado: open.spotify.com/track|album|playlist/ID, o de
 YouTube el video (watch?v=) o la lista OLAK5uy_ del álbum (playlist?list=).
 
-Un álbum o una playlist de Spotify también se abre (preview) para ver sus canciones antes de bajarlo, con la misma sesión.
+Un álbum o una playlist de Spotify también se abre (preview) para ver sus canciones antes de bajarlo, con la misma sesión;
+un artista, para ver sus canciones populares, álbumes y sencillos y bajar lo que se quiera de eso.
 """
 
 import concurrent.futures
@@ -20,6 +21,7 @@ import links
 
 log = logging.getLogger("spotdl.busqueda")
 
+ARTISTS = 3
 SONGS = 6
 ALBUMS = 4
 PLAYLISTS = 4  # solo de Spotify: YouTube Music no las ofrece aquí
@@ -29,7 +31,7 @@ TIMEOUT = 8
 TTL = 600  # s: la misma búsqueda (al borrar y volver a escribir) no vuelve a consultar
 KEEP = 200  # búsquedas guardadas como máximo
 TRACKS = 200  # canciones de un álbum o playlist abierto: una sola consulta; el resto llega con «Descargar todo»
-LIST = re.compile(r"^https://open\.spotify\.com/(album|playlist)/([A-Za-z0-9]+)$")  # ya pasado por links.clean_url
+LIST = re.compile(r"^https://open\.spotify\.com/(album|playlist|artist)/([A-Za-z0-9]+)$")  # ya pasado por links.clean_url
 
 
 class Failed(Exception):
@@ -44,6 +46,7 @@ def spotify(kept):
     """Devuelve buscar(q) -> respuesta cruda de searchDesktop. Se importa al usarla: las pruebas no la necesitan."""
     import spotdl_fast as fast
     from spotapi.album import PublicAlbum
+    from spotapi.artist import Artist
     from spotapi.client import BaseClient
     from spotapi.playlist import PublicPlaylist
     from spotapi.public import client_pool
@@ -77,7 +80,9 @@ def spotify(kept):
         return ask("searchDesktop", lambda c: Song(client=c).query_songs(q, limit=SONGS))
 
     def tracks(kind, sid):
-        """Respuesta cruda de getAlbum o fetchPlaylist, con las primeras TRACKS canciones."""
+        """Respuesta cruda de getAlbum o fetchPlaylist, con las primeras TRACKS canciones, o de queryArtistOverview."""
+        if kind == "artist":
+            return ask("queryArtistOverview", lambda c: Artist(client=c).get_artist(sid))
         if kind == "album":
             return ask("getAlbum", lambda c: PublicAlbum(sid, client=c).get_album_info(limit=TRACKS))
         return ask("fetchPlaylist", lambda c: PublicPlaylist(sid, client=c).get_playlist_info(limit=TRACKS))
@@ -118,9 +123,19 @@ def track_url(d):
     return f"https://open.spotify.com/track/{(d.get('uri') or '').rpartition(':')[2]}"
 
 
+def spotify_url(kind, d):
+    return f"https://open.spotify.com/{kind}/{(d.get('uri') or '').rpartition(':')[2]}"
+
+
 def from_spotify(raw):
     found = raw["data"]["searchV2"]
     out = []
+    # Primero los artistas: al buscar un nombre se espera ver al artista antes que sus canciones sueltas.
+    for x in ((found.get("artists") or {}).get("items") or [])[:ARTISTS]:
+        d = x.get("data") or {}
+        if d.get("__typename") == "Artist":
+            out.append(item("artist", (d.get("profile") or {}).get("name"), "", "", "", 0,
+                            cover(((d.get("visuals") or {}).get("avatarImage") or {}).get("sources")), spotify_url("artist", d)))
     for x in found["tracksV2"]["items"][:SONGS]:
         d = (x.get("item") or {}).get("data") or {}
         alb = d.get("albumOfTrack") or {}
@@ -168,6 +183,35 @@ def from_playlist(raw, url):
     images = (d.get("images") or {}).get("items") or [{}]
     return {"kind": "playlist", "title": d.get("name") or "", "artist": ((d.get("ownerV2") or {}).get("data") or {}).get("name") or "", "year": "",
             "cover": cover(images[0].get("sources")), "url": url, "total": d["content"].get("totalCount") or 0, "tracks": [x for x in songs if x]}
+
+
+def from_artist(raw, url):
+    """Un artista: sus canciones populares (tracks, como en un álbum o playlist), sus álbumes y sus sencillos y EP."""
+    d = raw["data"]["artistUnion"]
+    if d.get("__typename") != "Artist":
+        raise Failed(404, "Este artista ya no está disponible.")
+    name = (d.get("profile") or {}).get("name") or ""
+    disc = d.get("discography") or {}
+    songs = []
+    for x in ((disc.get("topTracks") or {}).get("items") or []):
+        t = x.get("track") or {}
+        alb = t.get("albumOfTrack") or {}
+        # Aquí las carátulas no traen el ancho: la última es la de 640 px.
+        art = ([s for s in (alb.get("coverArt") or {}).get("sources") or [] if s.get("url")] or [{"url": ""}])[-1]["url"]
+        songs.append(item("track", t.get("name"), names(t), "", "", ((t.get("duration") or {}).get("totalMilliseconds") or 0) // 1000, art, track_url(t)))
+    songs = [x for x in songs if x]
+
+    def releases(key):
+        out = []
+        for x in ((disc.get(key) or {}).get("items") or []):
+            for r in ((x.get("releases") or {}).get("items") or []):
+                out.append(item("album", r.get("name"), name, r.get("name"), (r.get("date") or {}).get("year"), 0,
+                                cover((r.get("coverArt") or {}).get("sources")), spotify_url("album", r)))
+        return [x for x in out if x]
+
+    return {"kind": "artist", "title": name, "artist": "", "year": "", "url": url,
+            "cover": cover(((d.get("visuals") or {}).get("avatarImage") or {}).get("sources")),
+            "total": len(songs), "tracks": songs, "albums": releases("albums"), "singles": releases("singles")}
 
 
 def artists(r):
@@ -219,13 +263,13 @@ class Search:
         return out
 
     def preview(self, url):
-        """Un álbum o playlist de Spotify con sus canciones, para verlo antes de bajarlo. Sin respaldo: los de YouTube
-        Music no se abren."""
+        """Un álbum, playlist o artista de Spotify con sus canciones, para verlo antes de bajarlo. Sin respaldo: los de
+        YouTube Music no se abren."""
         url = links.clean_url(url)
         m = LIST.match(url or "")
         if not m:
-            raise Failed(400, "Solo se pueden abrir álbumes y playlists de Spotify.")
-        parse = from_album if m[1] == "album" else from_playlist
+            raise Failed(400, "Solo se pueden abrir álbumes, playlists y artistas de Spotify.")
+        parse = {"album": from_album, "playlist": from_playlist, "artist": from_artist}[m[1]]
         return self.cached(self.lists, url, lambda: self.fetch_list(m[1], m[2], url, parse))
 
     def fetch_list(self, kind, sid, url, parse):
