@@ -21,6 +21,13 @@ SPOTIFY = {"data": {"searchV2": {
     ]},
     "albumsV2": {"items": [{"data": {"__typename": "Album", "name": "ASTROPICAL", "uri": "spotify:album:21U3vjlzUXb642LW0Ventl",
                                      "artists": BOMBA, "date": {"year": 2025}, "coverArt": ART, "type": "ALBUM"}}]},
+    "playlists": {"items": [
+        {"data": {"__typename": "Playlist", "name": "This Is Bomba Estéreo", "uri": "spotify:playlist:37i9dQZF1DZ06evO2ZpGiQ",
+                  "ownerV2": {"data": {"name": "Spotify"}},
+                  "images": {"items": [{"sources": [{"url": "https://image-cdn-ak.spotifycdn.com/image/ab67706f", "width": None}]}]}}},
+        {"data": {"__typename": "Playlist", "name": "Sin dueño ni carátula", "uri": "spotify:playlist:4FGVW0mImtIxPAUE3nciPL"}},
+        {"data": {"__typename": "Playlist", "name": "Id corto", "uri": "spotify:playlist:abc"}},
+    ] + [{"data": {"__typename": "Playlist", "name": f"De más {i}", "uri": f"spotify:playlist:{i:022d}"}} for i in range(5)]},
 }}}
 
 THUMBS = [{"url": "https://yt3.googleusercontent.com/a=w60-h60", "width": 60}, {"url": "https://yt3.googleusercontent.com/a=w120-h120", "width": 120}]
@@ -76,6 +83,13 @@ class SpotifyTest(unittest.TestCase):
              "cover": "https://i.scdn.co/image/300", "url": "https://open.spotify.com/track/35u3Isd3DuXKAEC7JCC0lB"},
             {"kind": "album", "title": "ASTROPICAL", "artist": "Bomba Estéreo, Rawayana", "album": "ASTROPICAL", "year": "2025", "duration": 0,
              "cover": "https://i.scdn.co/image/300", "url": "https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl"},
+            {"kind": "playlist", "title": "This Is Bomba Estéreo", "artist": "Spotify", "album": "", "year": "", "duration": 0,
+             "cover": "https://image-cdn-ak.spotifycdn.com/image/ab67706f", "url": "https://open.spotify.com/playlist/37i9dQZF1DZ06evO2ZpGiQ"},
+            {"kind": "playlist", "title": "Sin dueño ni carátula", "artist": "", "album": "", "year": "", "duration": 0,
+             "cover": "", "url": "https://open.spotify.com/playlist/4FGVW0mImtIxPAUE3nciPL"},
+            # «Id corto» no pasa por links.clean_url; de las demás llega una sola: hasta PLAYLISTS (4) de la respuesta.
+            {"kind": "playlist", "title": "De más 0", "artist": "", "album": "", "year": "", "duration": 0,
+             "cover": "", "url": "https://open.spotify.com/playlist/0000000000000000000000"},
         ])
         for x in items:
             self.assertEqual(links.clean_url(x["url"]), x["url"])

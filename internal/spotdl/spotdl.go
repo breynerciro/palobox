@@ -172,7 +172,9 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, u httpx.User) e
 
 // Carátulas de la búsqueda: el servidor las baja solo de estos hosts, por HTTPS, sin seguir redirecciones, y guarda
 // hasta coverKeep en disco (las más viejas se borran).
-var coverHosts = map[string]bool{"i.scdn.co": true, "lh3.googleusercontent.com": true, "yt3.googleusercontent.com": true, "i.ytimg.com": true}
+// Las de playlists de Spotify vienen de spotifycdn.com o, las armadas con cuatro carátulas, de mosaic.scdn.co.
+var coverHosts = map[string]bool{"i.scdn.co": true, "mosaic.scdn.co": true, "image-cdn-ak.spotifycdn.com": true, "image-cdn-fa.spotifycdn.com": true,
+	"lh3.googleusercontent.com": true, "yt3.googleusercontent.com": true, "i.ytimg.com": true}
 var coverKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var coverClient = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 

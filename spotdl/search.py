@@ -1,9 +1,9 @@
 """Búsqueda de texto para el buscador de la app: lo que aún no está en la biblioteca, para bajarlo sin pegar el enlace.
 
 Primero en Spotify, con la misma sesión del reproductor web que spotDL (sin credenciales) y que spotdl_fast.py
-guarda en palobox-spotify.json: una consulta (searchDesktop) trae canciones y álbumes. Si Spotify falla o tarda,
+guarda en palobox-spotify.json: una consulta (searchDesktop) trae canciones, álbumes y playlists. Si Spotify falla o tarda,
 se busca en YouTube Music (ytmusicapi, que llega con spotDL). Cada resultado trae un enlace que links.clean_url ya
-acepta, así que «Descargar» va por el mismo camino que un enlace pegado: open.spotify.com/track|album/ID, o de
+acepta, así que «Descargar» va por el mismo camino que un enlace pegado: open.spotify.com/track|album|playlist/ID, o de
 YouTube el video (watch?v=) o la lista OLAK5uy_ del álbum (playlist?list=).
 """
 
@@ -19,6 +19,7 @@ log = logging.getLogger("spotdl.busqueda")
 
 SONGS = 6
 ALBUMS = 4
+PLAYLISTS = 4  # solo de Spotify: YouTube Music no las ofrece aquí
 # s por fuente (Spotify y, si falla, YouTube Music): las dos caben en los 20 s con que espera la app. Spotify sin sesión
 # guardada tardó 5,3 s (abrir sesión y averiguar la consulta); con la que dejan las descargas, mucho menos.
 TIMEOUT = 8
@@ -107,6 +108,12 @@ def from_spotify(raw):
         if d.get("__typename") == "Album":
             out.append(item("album", d.get("name"), names(d), d.get("name"), (d.get("date") or {}).get("year"), 0,
                             cover((d.get("coverArt") or {}).get("sources")), f"https://open.spotify.com/album/{(d.get('uri') or '').rpartition(':')[2]}"))
+    for x in ((found.get("playlists") or {}).get("items") or [])[:PLAYLISTS]:
+        d = x.get("data") or {}
+        if d.get("__typename") == "Playlist":  # el «artista» es su dueño: «Spotify» o quien la armó
+            images = (d.get("images") or {}).get("items") or [{}]
+            out.append(item("playlist", d.get("name"), ((d.get("ownerV2") or {}).get("data") or {}).get("name") or "", "", "", 0,
+                            cover(images[0].get("sources")), f"https://open.spotify.com/playlist/{(d.get('uri') or '').rpartition(':')[2]}"))
     return [x for x in out if x]
 
 

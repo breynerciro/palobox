@@ -357,33 +357,37 @@ async function resultsView(q) {
     shelf('Álbumes', albums.filter((a) => a.tracks > 1).map((a) => albumCard(a, joinText(a.artist, a.year)))), // los de una canción ya salen como canción
     shelf('Playlists', playlists.map((p) => card(item.playlist(p)))));
   if (tracks.length > 5) out.push(heading('Más canciones'), trackList(tracks.slice(5), { covers: true, sub: (t) => joinText(t.artist, t.album) }));
-  if (!offline.active && q.length >= 3) out.push(webResults(q, signal, [...tracks.map((t) => [t.artist, t.title]), ...albums.map((a) => [a.artist, a.name])]));
+  if (!offline.active && q.length >= 3) {
+    out.push(webResults(q, signal, [...tracks.map((t) => [t.artist, t.title]), ...albums.map((a) => [a.artist, a.name])], playlists.map((p) => p.name)));
+  }
   // Lo que se abre o reproduce desde aquí queda en las búsquedas recientes.
   return el('div', { onclick: (e) => e.target.closest('a, button') && remember(q) }, out);
 }
 
 // webResults: lo que no está en la biblioteca (de Spotify, o de YouTube Music si Spotify falla), debajo de lo de la
 // biblioteca. Llega después y no la detiene; si las descargas están apagadas o la búsqueda falla, la sección no aparece.
-// mine: [artista, título] de lo local. Las carátulas las sirve PaloBox (/api/spotdl/cover/…), no Spotify ni Google.
-function webResults(q, signal, mine) {
+// mine: [artista, título] de lo local; lists: nombres de las playlists que ve el usuario (una de Spotify se esconde
+// solo si hay una con el mismo nombre: su dueño casi nunca coincide). Las carátulas las sirve PaloBox (/api/spotdl/cover/…), no Spotify ni Google.
+function webResults(q, signal, mine, lists) {
   const box = el('section', {});
   const key = (artist, title) => `${fold(artist.split(', ')[0])}\n${fold(title)}`; // el servicio junta los artistas con «, »
   const have = new Set(mine.map(([a, t]) => key(a || '', t || '')));
+  const haveList = new Set(lists.map((n) => fold(n || '')));
   (async () => {
     await new Promise((ok) => setTimeout(ok, 600)); // Spotify no se consulta por cada letra: solo al dejar de escribir
     if (signal.aborted || !box.isConnected || $('#search').value.trim() !== q) return;
     const r = await api(`/api/spotdl/search?q=${encodeURIComponent(q)}`, { signal }).catch(() => null);
     const items = r?.ok ? (await r.json().catch(() => ({}))).items || [] : [];
-    const rows = items.filter((x) => !have.has(key(x.artist, x.title))).map((x) => {
-      const album = x.kind === 'album';
+    const rows = items.filter((x) => (x.kind === 'playlist' ? !haveList.has(fold(x.title)) : !have.has(key(x.artist, x.title)))).map((x) => {
+      const album = x.kind === 'album', list = x.kind === 'playlist';
       const art = cover(null, { small: true });
       if (x.cover) art.append(lazyImg(x.cover));
       const btn = el('button', { className: 'btn secondary' }, icon('download'), el('span', { className: 'wide', textContent: 'Descargar' }));
-      btn.setAttribute('aria-label', `Descargar ${joinText(x.title, x.artist)}`);
+      btn.setAttribute('aria-label', `Descargar ${list ? 'la playlist ' : ''}${joinText(x.title, x.artist)}`);
       btn.onclick = () => requestDownloads([{ url: x.url }], btn);
       return el('li', { className: 'row-wrap' }, el('div', { className: 'row static' }, art, el('div', { className: 'row-text' },
         el('p', { className: 'ellipsis', textContent: x.title }),
-        el('p', { className: 'muted ellipsis', textContent: joinText(album ? 'Álbum' : 'Canción', x.artist, album && x.year) }))), btn);
+        el('p', { className: 'muted ellipsis', textContent: joinText(album ? 'Álbum' : list ? 'Playlist' : 'Canción', x.artist, album && x.year) }))), btn);
     });
     if (rows.length && !signal.aborted) box.replaceChildren(heading('Para descargar'), el('ul', { className: 'list' }, rows));
   })();

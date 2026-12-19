@@ -77,16 +77,18 @@ func (f *fakeCDN) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestCoverAllowed(t *testing.T) {
 	for raw, want := range map[string]bool{
-		"https://i.scdn.co/image/ab67616d00001e02":      true,
-		"https://yt3.googleusercontent.com/a=w120-h120": true,
-		"http://i.scdn.co/image/x":                      false, // solo HTTPS
-		"https://i.scdn.co.evil.example/image/x":        false,
-		"https://evil.example/i.scdn.co/x":              false,
-		"https://i.scdn.co:8443/image/x":                false,
-		"https://user@i.scdn.co/image/x":                false,
-		"https://169.254.169.254/latest/meta-data":      false,
-		"https://localhost/x":                           false,
-		"":                                              false,
+		"https://i.scdn.co/image/ab67616d00001e02":           true,
+		"https://yt3.googleusercontent.com/a=w120-h120":      true,
+		"https://image-cdn-ak.spotifycdn.com/image/ab67706c": true, // playlist
+		"https://spotifycdn.com.evil.example/image/x":        false,
+		"http://i.scdn.co/image/x":                           false, // solo HTTPS
+		"https://i.scdn.co.evil.example/image/x":             false,
+		"https://evil.example/i.scdn.co/x":                   false,
+		"https://i.scdn.co:8443/image/x":                     false,
+		"https://user@i.scdn.co/image/x":                     false,
+		"https://169.254.169.254/latest/meta-data":           false,
+		"https://localhost/x":                                false,
+		"":                                                   false,
 	} {
 		if coverAllowed(raw) != want {
 			t.Errorf("coverAllowed(%q) = %v", raw, !want)

@@ -143,28 +143,30 @@ esos mismos enlaces, así que no es un camino aparte.
 ## Buscar para descargar
 
 En Buscar, con 3 letras o más y descargas activas, debajo de lo de la biblioteca aparece «Para descargar»:
-canciones y álbumes que no están en la biblioteca, cada uno con su botón. Se pide sola 600 ms después de
+canciones, álbumes y playlists que no están en la biblioteca, cada uno con su botón. Se pide sola 600 ms después de
 que la persona deja de escribir (más los 200 ms del buscador) y seguir escribiendo la cancela; lo que ya
-está (mismo primer artista y título, sin mayúsculas ni tildes) se esconde. «Descargar» hace el mismo
+está (mismo primer artista y título, sin mayúsculas ni tildes) se esconde; una playlist, solo si hay una en
+PaloBox con el mismo nombre. «Descargar» hace el mismo
 `POST` que un enlace pegado.
 
 - **Spotify primero** (`search.py`): la consulta `searchDesktop` del reproductor web, la misma que usa
   `SpotipyFree.search` de spotDL, pero cruda, porque esa solo devuelve canciones y aquí una sola consulta trae
-  canciones (6) y álbumes (4). Sin credenciales y con la sesión y el identificador de la consulta que
+  canciones (6), álbumes (4) y playlists (4, con su dueño como «artista»: «Spotify» o quien la armó). Sin credenciales y con la sesión y el identificador de la consulta que
   `spotdl_fast.py` guarda en `palobox-spotify.json` (medido: 5,3 s sin nada guardado, el primer arranque).
-  Resultados: `open.spotify.com/track/ID` y `/album/ID`, que siguen el camino de Spotify (fuente oficial,
-  duplicados).
+  Resultados: `open.spotify.com/track/ID`, `/album/ID` y `/playlist/ID`, que siguen el camino de Spotify (fuente
+  oficial, duplicados; una playlist queda además en Tu biblioteca).
 - **YouTube Music de respaldo**, si Spotify falla o tarda: ytmusicapi (llega con spotDL), canciones y
   álbumes a la vez. Una canción es `watch?v={videoId}`; un álbum, su lista `OLAK5uy_…`, que ytmusicapi 1.12
   ya trae en el resultado (`playlistId`); si falta se pide con `get_album`, y el álbum que no la consiga a
-  tiempo se omite.
+  tiempo se omite. De YouTube Music no salen playlists.
 - Cada fuente tiene 8 s (las dos caben en los 20 s con que espera la app). Si las dos fallan responde 502;
   si YouTube también tarda, 504; el detalle queda solo en el log. Las búsquedas se guardan 10 min (hasta
   200, por texto sin mayúsculas ni espacios de más) para que borrar y volver a escribir no consulte otra vez;
   los errores no se guardan.
 - **Carátulas**: el navegador nunca le pide nada a Spotify ni a Google (la CSP no cambia). La app (Go)
   cambia cada `cover` por `/api/spotdl/cover/{clave}` (la clave es un hash de la URL) y la primera vez la
-  baja ella: solo por HTTPS, solo de `i.scdn.co`, `lh3`/`yt3.googleusercontent.com` e `i.ytimg.com`, sin
+  baja ella: solo por HTTPS, solo de `i.scdn.co`, `mosaic.scdn.co`, `image-cdn-ak`/`image-cdn-fa.spotifycdn.com`
+  (playlists), `lh3`/`yt3.googleusercontent.com` e `i.ytimg.com`, sin
   seguir redirecciones, hasta 2 MB y solo si el contenido es una imagen. Quedan en
   `.palobox/thumbs/descargas/` (unas 2000, las más viejas se borran) y se sirven con sesión, como las demás.
 

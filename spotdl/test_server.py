@@ -789,11 +789,12 @@ for i, u in enumerate(songs, 1):
         self.service.search = search.Search(Spotify(), Falso())
         code, body = self.request("GET", "/search?q=" + urllib.parse.quote("bomba estéreo"))
         self.assertEqual(code, 200)
-        self.assertEqual([x["kind"] for x in body["items"]], ["track", "album"])
-        # El enlace de cada resultado entra a la cola como uno pegado.
-        code, job = self.request("POST", "/jobs", {"url": body["items"][1]["url"]})
-        self.assertEqual((code, job["url"]), (201, body["items"][1]["url"]))
-        self.service.cancel(job["id"])
+        self.assertEqual([x["kind"] for x in body["items"]], ["track", "album", "playlist", "playlist", "playlist"])
+        # El enlace de cada resultado entra a la cola como uno pegado (de a uno: el tope de la prueba es 1).
+        for x in body["items"][:3]:
+            code, job = self.request("POST", "/jobs", {"url": x["url"]})
+            self.assertEqual((code, job["url"]), (201, x["url"]))
+            self.service.cancel(job["id"])
         for q in ("", "a", "x" * 101):
             self.assertEqual(self.request("GET", "/search?q=" + q)[0], 400, q)
         self.assertEqual(self.request("GET", "/search?q=bomba", token="otro")[0], 401)
