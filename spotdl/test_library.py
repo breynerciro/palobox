@@ -129,6 +129,24 @@ class FiltroTest(unittest.TestCase):
         audios["vieja.m4a"].save.assert_not_called()  # anterior al trabajo
         audios["sola.m4a"].save.assert_not_called()  # un solo artista: nada que unir
 
+    def test_carátula_de_youtube_si_falta(self):
+        for name in ("sin.m4a", "con.m4a", "vieja.m4a", "sin_video.m4a"):
+            open(os.path.join(self.music, name), "w").close()
+        os.utime(os.path.join(self.music, "vieja.m4a"), (1, 1))
+        yt = {"\xa9cmt": ["https://music.youtube.com/watch?v=NsrgnI6TXpc"]}
+        audios = {"sin.m4a": mock.Mock(tags=dict(yt)), "con.m4a": mock.Mock(tags={**yt, "covr": [b"x"]}),
+                  "vieja.m4a": mock.Mock(tags=dict(yt)), "sin_video.m4a": mock.Mock(tags={})}
+        mp4 = mock.Mock(MP4=lambda path: audios[os.path.basename(path)], MP4Cover=mock.Mock(side_effect=lambda data, imageformat: ("jpg", data), FORMAT_JPEG=13))
+        pedidas = []
+        with mock.patch.dict(sys.modules, {"mutagen": mock.Mock(), "mutagen.mp4": mp4}), \
+                mock.patch("youtube.best_cover", lambda vid: f"https://i.ytimg.com/vi/{vid}/maxresdefault.jpg"):
+            library.fill_covers(self.music, 5000, get=lambda url: pedidas.append(url) or b"\xff\xd8imagen")
+        self.assertEqual(pedidas, ["https://i.ytimg.com/vi/NsrgnI6TXpc/maxresdefault.jpg"])
+        self.assertEqual(audios["sin.m4a"].tags["covr"], [("jpg", b"\xff\xd8imagen")])
+        audios["sin.m4a"].save.assert_called_once()
+        for n in ("con.m4a", "vieja.m4a", "sin_video.m4a"):  # ya tenía, anterior al trabajo, o sin video de dónde sacarla
+            audios[n].save.assert_not_called()
+
     def test_borra_solo_m4a_a_medias_del_trabajo(self):
         disco = {"vieja.m4a": "", "a_medias.m4a": "", "buena.m4a": "Buena", "danada.m4a": None, "nota.txt": "", "de_samba.m4a": ""}
         for nombre in disco:

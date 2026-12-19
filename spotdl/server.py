@@ -32,7 +32,7 @@ import urllib.parse
 import links
 import search
 import youtube
-from library import drop_partial, filter_plan, index_library, join_artists, playlist_tracks
+from library import drop_partial, fill_covers, filter_plan, index_library, join_artists, playlist_tracks
 from results import Feed, failures_from, outcome, song_names
 from store import Store
 
@@ -421,6 +421,7 @@ class Runner:
             if rc is None:
                 return
             join_artists(self.s.music_dir, job["created"])
+            fill_covers(self.s.music_dir, job["created"])
             if rc:
                 self.settle(jid, failed, True)
             else:
@@ -486,6 +487,7 @@ class Runner:
         if rc is None:
             return None
         join_artists(self.s.music_dir, since)
+        fill_covers(self.s.music_dir, since)
         if rc:
             return [], True, len(skipped), names
         return missing + failures_from(errfile, song_names(savefile)), False, len(skipped), names

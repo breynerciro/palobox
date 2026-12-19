@@ -4,8 +4,11 @@ título, el filtro de lo que ya está y las rutas de una playlist terminada."""
 import collections
 import logging
 import os
+import re
 import unicodedata
+import urllib.request
 
+import youtube
 from youtube import featuring
 
 log = logging.getLogger("spotdl.servicio")
@@ -50,6 +53,41 @@ def join_artists(music_dir, since):
                     audio.save()
             except Exception as exc:  # ilegible o a medias: drop_partial se encarga
                 log.warning("no se pudieron unir los artistas de %s: %s", path, exc)
+
+
+VIDEO = re.compile(r"[?&]v=([\w-]{11})")
+
+
+def fetch(url, timeout=10):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return r.read(2 << 20)
+
+
+def fill_covers(music_dir, since, get=fetch):
+    """Pone carátula a los M4A más nuevos que since (ms) que quedaron sin ella. Spotify no tiene imagen para algunos
+    álbumes («Joe Arroyo Milenario, Vol. 5») y spotDL entonces no guarda ninguna: va la miniatura más grande del video
+    de YouTube de donde salió el audio (su enlace queda en el comentario, ©cmt), como en las descargas de YouTube."""
+    from mutagen.mp4 import MP4, MP4Cover
+
+    for root, _dirs, files in os.walk(music_dir):
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                if not name.lower().endswith(".m4a") or os.path.getmtime(path) * 1000 <= since:
+                    continue
+                audio = MP4(path)
+                tags = audio.tags or {}
+                vid = VIDEO.search(str((tags.get("\xa9cmt") or [""])[0]))
+                if tags.get("covr") or not vid:
+                    continue
+                image = get(youtube.best_cover(vid.group(1)))
+                if not image.startswith(b"\xff\xd8"):  # solo JPEG: la app no lee otra cosa marcada como JPEG
+                    continue
+                audio.tags["covr"] = [MP4Cover(image, imageformat=MP4Cover.FORMAT_JPEG)]
+                audio.save()
+                log.info("carátula de YouTube para %s", path)
+            except Exception as exc:  # sin red o ilegible: la canción se queda como estaba
+                log.warning("no se pudo poner carátula a %s: %s", path, exc)
 
 
 def index_library(music_dir):
