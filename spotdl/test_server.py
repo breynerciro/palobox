@@ -803,6 +803,19 @@ for i, u in enumerate(songs, 1):
             code, body = self.request("GET", "/search?q=bomba")
         self.assertEqual((code, body["error"]), (502, "No se pudo buscar música para descargar. Intenta de nuevo en un momento."))
 
+    def test_abrir_album_o_playlist(self):
+        from test_search import Falso, Spotify
+        self.service.search = search.Search(Spotify(), Falso())
+        code, body = self.request("GET", "/preview?url=" + urllib.parse.quote("https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl?si=x"))
+        self.assertEqual((code, body["kind"], body["total"], len(body["tracks"])), (200, "album", 12, 2))
+        # Cada canción entra a la cola como una pegada.
+        code, job = self.request("POST", "/jobs", {"url": body["tracks"][0]["url"]})
+        self.assertEqual((code, job["url"]), (201, body["tracks"][0]["url"]))
+        self.service.cancel(job["id"])
+        for url in ("", "https://open.spotify.com/track/35u3Isd3DuXKAEC7JCC0lB"):
+            self.assertEqual(self.request("GET", "/preview?url=" + urllib.parse.quote(url))[0], 400, url)
+        self.assertEqual(self.request("GET", "/preview?url=x", token="otro")[0], 401)
+
     def test_content_length_invalido(self):
         import http.client
         c = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)

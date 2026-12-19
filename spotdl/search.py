@@ -5,11 +5,14 @@ guarda en palobox-spotify.json: una consulta (searchDesktop) trae canciones, ál
 se busca en YouTube Music (ytmusicapi, que llega con spotDL). Cada resultado trae un enlace que links.clean_url ya
 acepta, así que «Descargar» va por el mismo camino que un enlace pegado: open.spotify.com/track|album|playlist/ID, o de
 YouTube el video (watch?v=) o la lista OLAK5uy_ del álbum (playlist?list=).
+
+Un álbum o una playlist de Spotify también se abre (preview) para ver sus canciones antes de bajarlo, con la misma sesión.
 """
 
 import concurrent.futures
 import functools
 import logging
+import re
 import threading
 import time
 
@@ -25,6 +28,8 @@ PLAYLISTS = 4  # solo de Spotify: YouTube Music no las ofrece aquí
 TIMEOUT = 8
 TTL = 600  # s: la misma búsqueda (al borrar y volver a escribir) no vuelve a consultar
 KEEP = 200  # búsquedas guardadas como máximo
+TRACKS = 200  # canciones de un álbum o playlist abierto: una sola consulta; el resto llega con «Descargar todo»
+LIST = re.compile(r"^https://open\.spotify\.com/(album|playlist)/([A-Za-z0-9]+)$")  # ya pasado por links.clean_url
 
 
 class Failed(Exception):
@@ -38,7 +43,9 @@ class Failed(Exception):
 def spotify(kept):
     """Devuelve buscar(q) -> respuesta cruda de searchDesktop. Se importa al usarla: las pruebas no la necesitan."""
     import spotdl_fast as fast
+    from spotapi.album import PublicAlbum
     from spotapi.client import BaseClient
+    from spotapi.playlist import PublicPlaylist
     from spotapi.public import client_pool
     from spotapi.song import Song
 
@@ -53,19 +60,29 @@ def spotify(kept):
     BaseClient.get_client_token = fast.shared(BaseClient.get_client_token, ("client_token",))
     fast.restore(BaseClient)
 
-    def search(q):
+    def ask(op, run):
         # Los clientes de spotapi se reusan (como en su Public): cada uno nuevo queda registrado en atexit para siempre.
         c = client_pool.get()
         c.timeout = TIMEOUT  # curl_cffi espera 30 s por defecto
         try:
-            return Song(client=c).query_songs(q, limit=SONGS)
+            return run(c)
         except Exception:
             # Por si Spotify cambió el identificador de la consulta: la próxima lo averigua de nuevo.
-            fast.keep(lambda d: (d.get("hash") or {}).pop("searchDesktop", None))
+            fast.keep(lambda d: (d.get("hash") or {}).pop(op, None))
             raise
         finally:
             client_pool.put(c)
 
+    def search(q):
+        return ask("searchDesktop", lambda c: Song(client=c).query_songs(q, limit=SONGS))
+
+    def tracks(kind, sid):
+        """Respuesta cruda de getAlbum o fetchPlaylist, con las primeras TRACKS canciones."""
+        if kind == "album":
+            return ask("getAlbum", lambda c: PublicAlbum(sid, client=c).get_album_info(limit=TRACKS))
+        return ask("fetchPlaylist", lambda c: PublicPlaylist(sid, client=c).get_playlist_info(limit=TRACKS))
+
+    search.tracks = tracks  # el parcheo de arriba se hace una vez: las dos consultas salen de aquí
     return search
 
 
@@ -93,9 +110,16 @@ def item(kind, title, artist, album, year, duration, art, url):
             "duration": duration or 0, "cover": art, "url": url}
 
 
+def names(d):
+    return ", ".join(a["profile"]["name"] for a in (d.get("artists") or {}).get("items") or [] if (a.get("profile") or {}).get("name"))
+
+
+def track_url(d):
+    return f"https://open.spotify.com/track/{(d.get('uri') or '').rpartition(':')[2]}"
+
+
 def from_spotify(raw):
     found = raw["data"]["searchV2"]
-    names = lambda d: ", ".join(a["profile"]["name"] for a in (d.get("artists") or {}).get("items") or [] if (a.get("profile") or {}).get("name"))
     out = []
     for x in found["tracksV2"]["items"][:SONGS]:
         d = (x.get("item") or {}).get("data") or {}
@@ -103,7 +127,7 @@ def from_spotify(raw):
         if d.get("__typename") == "Track":
             out.append(item("track", d.get("name"), names(d), alb.get("name"), (alb.get("date") or {}).get("year"),
                             ((d.get("duration") or {}).get("totalMilliseconds") or 0) // 1000, cover((alb.get("coverArt") or {}).get("sources")),
-                            f"https://open.spotify.com/track/{(d.get('uri') or '').rpartition(':')[2]}"))
+                            track_url(d)))
     for x in found["albumsV2"]["items"][:ALBUMS]:
         d = x.get("data") or {}
         if d.get("__typename") == "Album":
@@ -116,6 +140,34 @@ def from_spotify(raw):
             out.append(item("playlist", d.get("name"), ((d.get("ownerV2") or {}).get("data") or {}).get("name") or "", "", "", 0,
                             cover(images[0].get("sources")), f"https://open.spotify.com/playlist/{(d.get('uri') or '').rpartition(':')[2]}"))
     return [x for x in out if x]
+
+
+def from_album(raw, url):
+    d = raw["data"]["albumUnion"]
+    if d.get("__typename") != "Album":
+        raise Failed(404, "Este álbum ya no está disponible.")
+    art = cover((d.get("coverArt") or {}).get("sources"))
+    songs = [item("track", (x.get("track") or {}).get("name"), names(x.get("track") or {}), d.get("name"), "",
+                  (((x.get("track") or {}).get("duration") or {}).get("totalMilliseconds") or 0) // 1000, art, track_url(x.get("track") or {}))
+             for x in d["tracksV2"]["items"][:TRACKS]]
+    return {"kind": "album", "title": d.get("name") or "", "artist": names(d), "year": ((d.get("date") or {}).get("isoString") or "")[:4],
+            "cover": art, "url": url, "total": d["tracksV2"].get("totalCount") or 0, "tracks": [x for x in songs if x]}
+
+
+def from_playlist(raw, url):
+    d = raw["data"]["playlistV2"]
+    if d.get("__typename") != "Playlist":
+        raise Failed(404, "Esta playlist ya no está disponible.")
+    songs = []
+    for x in d["content"]["items"][:TRACKS]:
+        t = (x.get("itemV2") or {}).get("data") or {}
+        if t.get("__typename") == "Track":  # los pódcast y archivos locales de la lista no se bajan
+            alb = t.get("albumOfTrack") or {}
+            songs.append(item("track", t.get("name"), names(t), alb.get("name"), "", ((t.get("trackDuration") or {}).get("totalMilliseconds") or 0) // 1000,
+                              cover((alb.get("coverArt") or {}).get("sources")), track_url(t)))
+    images = (d.get("images") or {}).get("items") or [{}]
+    return {"kind": "playlist", "title": d.get("name") or "", "artist": ((d.get("ownerV2") or {}).get("data") or {}).get("name") or "", "year": "",
+            "cover": cover(images[0].get("sources")), "url": url, "total": d["content"].get("totalCount") or 0, "tracks": [x for x in songs if x]}
 
 
 def artists(r):
@@ -137,6 +189,7 @@ class Search:
         self._spotify, self._youtube, self.kept = spotify, youtube, kept
         self.lock = threading.Lock()
         self.cache = {}  # texto normalizado -> (cuándo, resultados); en orden de llegada
+        self.lists = {}  # enlace de un álbum o playlist abierto -> (cuándo, sus canciones); igual que cache
         # Pocos hilos y compartidos: una consulta colgada no puede multiplicar hilos con cada letra escrita.
         self.pool = concurrent.futures.ThreadPoolExecutor(6, thread_name_prefix="busqueda")
 
@@ -150,17 +203,43 @@ class Search:
 
     def __call__(self, q):
         key = " ".join(q.lower().split())
+        return self.cached(self.cache, key, lambda: self.fetch(key))
+
+    def cached(self, cache, key, get):
         with self.lock:
-            hit = self.cache.get(key)
+            hit = cache.get(key)
         if hit and time.monotonic() - hit[0] < TTL:
             return hit[1]
-        items = self.fetch(key)
+        out = get()  # un error no se guarda
         with self.lock:
-            self.cache.pop(key, None)
-            self.cache[key] = (time.monotonic(), items)
-            while len(self.cache) > KEEP:
-                self.cache.pop(next(iter(self.cache)))
-        return items
+            cache.pop(key, None)
+            cache[key] = (time.monotonic(), out)
+            while len(cache) > KEEP:
+                cache.pop(next(iter(cache)))
+        return out
+
+    def preview(self, url):
+        """Un álbum o playlist de Spotify con sus canciones, para verlo antes de bajarlo. Sin respaldo: los de YouTube
+        Music no se abren."""
+        url = links.clean_url(url)
+        m = LIST.match(url or "")
+        if not m:
+            raise Failed(400, "Solo se pueden abrir álbumes y playlists de Spotify.")
+        parse = from_album if m[1] == "album" else from_playlist
+        return self.cached(self.lists, url, lambda: self.fetch_list(m[1], m[2], url, parse))
+
+    def fetch_list(self, kind, sid, url, parse):
+        job = self.pool.submit(lambda: parse(self.client("spotify").tracks(kind, sid), url))
+        try:
+            return job.result(timeout=TIMEOUT)
+        except concurrent.futures.TimeoutError:
+            log.warning("abrir %s: Spotify tardó más de %d s", url, TIMEOUT)
+            raise Failed(504, "Está tardando en abrir. Intenta de nuevo en un momento.")
+        except Failed:
+            raise
+        except Exception:
+            log.exception("abrir %s: falló Spotify", url)
+            raise Failed(502, "No se pudo abrir. Intenta de nuevo en un momento.")
 
     def fetch(self, q):
         try:

@@ -54,7 +54,7 @@ func open(data string) (*app, error) {
 		auth:   au,
 		admin:  &admin.Handler{DB: db, Data: data, Auth: au, Music: lib},
 		music:  lib,
-		spotdl: &spotdl.Handler{Full: lib.Full, Playlist: lib.ImportPlaylist, Covers: media.Thumbs{Dir: filepath.Join(data, ".palobox", "thumbs", "descargas"), Sem: sem}},
+		spotdl: &spotdl.Handler{Full: lib.Full, Playlist: lib.ImportPlaylist, Has: lib.Has, Covers: media.Thumbs{Dir: filepath.Join(data, ".palobox", "thumbs", "descargas"), Sem: sem}},
 		jam:    &jam.Hub{Lookup: lib.ByPaths, More: lib.Suggest, Audio: lib.OpenStream, Alive: au.Alive, DB: db},
 	}, nil
 }
@@ -118,6 +118,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/spotdl", zip(auth(a.spotdl.List)))
 	mux.HandleFunc("POST /api/spotdl", auth(a.spotdl.Add))
 	mux.HandleFunc("GET /api/spotdl/search", auth(a.spotdl.Search))
+	mux.HandleFunc("GET /api/spotdl/preview", auth(a.spotdl.Preview))
 	mux.HandleFunc("GET /api/spotdl/cover/{key}", auth(a.spotdl.Cover))
 	mux.HandleFunc("DELETE /api/spotdl/{id}", auth(a.spotdl.Delete))
 	mux.HandleFunc("POST /api/spotdl/{id}/retry", auth(a.spotdl.Retry))

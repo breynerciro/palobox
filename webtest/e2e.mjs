@@ -316,6 +316,31 @@ try {
     await shot('buscar-descargar');
     const kinds = ['Canción', 'Álbum', 'Playlist'].map((k) => `${rows.filter((r) => r.sub.startsWith(k)).length} ${k.toLowerCase()}`).join(', ');
 
+    // Un álbum y una playlist de Spotify se abren para ver sus canciones (el botón de la fila sigue siendo Descargar);
+    // una canción suelta no. «atrás» vuelve a la búsqueda.
+    must(await js(`return [...(${section}).querySelectorAll('li')].filter((li) => li.querySelector('.muted').textContent.startsWith('Canción')).every((li) => !li.querySelector('a'))`), 'una canción suelta se puede abrir');
+    let opened = 0;
+    for (const kind of ['Álbum', 'Playlist']) {
+      const link = await js(`const a = [...(${section}).querySelectorAll('li')].find((li) => li.querySelector('.muted').textContent.startsWith(arg))?.querySelector('a.row'); a?.click(); return a?.getAttribute('href')`, kind);
+      if (!link) continue;
+      await until(`location.hash === ${JSON.stringify(link)} && ${q('#view .hero h1')} && document.querySelector('#view .hero-label').textContent === ${JSON.stringify(kind)}`, `la página del ${kind.toLowerCase()}`, 20000);
+      const page = await js(`const v = document.querySelector('#view');
+        return { meta: v.querySelector('.hero-meta').textContent, play: !!v.querySelector('.play-big'), all: [...v.querySelectorAll('.actions button')].map((b) => [b.textContent, b.getAttribute('aria-label')]),
+          rows: [...v.querySelectorAll('.preview li')].map((li) => ({ have: !!li.querySelector('.have'), label: li.querySelector('button')?.getAttribute('aria-label'), title: li.querySelector('p').textContent })) }`);
+      must(/\d+ canci(ó|o)n/.test(page.meta) && !page.play, `cabecera: ${JSON.stringify(page)}`);
+      must(page.all.length === 1 && page.all[0][0] === 'Descargar todo' && page.all[0][1].startsWith('Descargar todo '), `botón principal: ${JSON.stringify(page.all)}`);
+      must(page.rows.length && page.rows.every((r) => r.title && (r.have || /^Descargar /.test(r.label || ''))), `canciones: ${JSON.stringify(page.rows.slice(0, 3))}`);
+      await until(`[...document.querySelectorAll('#view img')].some((i) => i.naturalWidth > 0)`, 'la carátula del ' + kind.toLowerCase(), 15000);
+      must(await js(`return [...document.querySelectorAll('#view img')].every((i) => i.getAttribute('src').startsWith('/api/spotdl/cover/'))`), 'una carátula no pasa por PaloBox');
+      if (mobile) must(await js(`return document.documentElement.scrollWidth <= innerWidth`), `la página del ${kind.toLowerCase()} se desborda a lo ancho`);
+      await shot('descargar-' + (kind === 'Álbum' ? 'album' : 'playlist'));
+      await js(`history.back()`);
+      await until(section, 'la búsqueda al volver atrás', 20000);
+      opened++;
+    }
+    const outside2 = await js(`return performance.getEntriesByType('resource').map((e) => e.name).filter((u) => /scdn\\.co|spotifycdn|googleusercontent|ytimg/.test(u))`);
+    must(outside2.length === 0, `la página pidió fuera de PaloBox: ${outside2[0]}`);
+
     // Sin nada afuera, o con la búsqueda de afuera caída: la vista no se rompe y la sección no sale. Spotify casi
     // nunca responde vacío (busca parecidos), así que la respuesta se fuerza en la página.
     for (const [why, reply] of [['vacía', `new Response('{"items":[]}')`], ['caída', `new Response('No se pudo buscar.', { status: 502 })`]]) {
@@ -329,7 +354,7 @@ try {
     await js(`window.fetch = window.__realFetch`);
     await shot('buscar-sin-nada');
 
-    if (process.env.E2E_DESCARGA !== '1') return kinds;
+    if (process.env.E2E_DESCARGA !== '1') return `${kinds}; ${opened} abiertos`;
     // Una descarga real de una sola canción: llega a la biblioteca y la vista lleva a Tu biblioteca.
     await type(probe);
     await until(section, 'la sección otra vez', 20000);

@@ -302,6 +302,10 @@ body .chip.find, body.music .chip.find { cursor: text; font-size: 1rem; font-wei
 .row.static { cursor: default; }
 .row.static:active { opacity: 1; }
 .row-wrap > .btn { margin-right: 12px; flex: none; }
+/* «Para descargar» abierto: lo que ya está lo dice en vez del botón */
+.row-wrap > .have { flex: none; display: flex; align-items: center; gap: 4px; margin-right: 12px; font-size: .85rem; }
+.have svg { width: 16px; height: 16px; color: var(--accent); }
+.preview .dur { margin-right: 8px; }
 .btn.secondary:disabled { opacity: 1; color: var(--success); background: none; padding: 0 4px; }
 .cover.round { border-radius: 50%; }
 .card.center p { text-align: center; }

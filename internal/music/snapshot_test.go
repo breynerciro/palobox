@@ -210,6 +210,21 @@ func TestInstantaneaSigueAlIndice(t *testing.T) {
 	}
 }
 
+// Has reconoce una canción por su primer artista y título, sin mayúsculas ni tildes (lo que manda Spotify).
+func TestHas(t *testing.T) {
+	l, _ := sintetica(t, 3)
+	ts, _ := l.tracks(`WHERE t.rowid = 1`)
+	ar, title := ts[0].Artist, ts[0].Title
+	for _, ok := range [][2]string{{ar, title}, {strings.ToUpper(ar) + ", Otro", strings.ToUpper(title)}} {
+		if !l.Has(ok[0], ok[1]) {
+			t.Fatalf("no reconoce %q — %q", ok[0], ok[1])
+		}
+	}
+	if l.Has("Otro, "+ar, title) || l.Has(ar, title+" 2") {
+		t.Fatal("reconoce una que no está")
+	}
+}
+
 // Las sugerencias siguen a las semillas: primero su género sin importar el idioma, luego su familia y las afines,
 // nunca más de dos por artista, y nada ajeno mientras haya de lo parecido. Sin género conocido igual salen.
 func TestSuggestSigueElGenero(t *testing.T) {

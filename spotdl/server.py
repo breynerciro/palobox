@@ -773,6 +773,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, {"items": self.service.search(q)})
             except search.Failed as exc:
                 return self.send_json(exc.code, {"error": str(exc)})
+        if path == "/preview":
+            try:
+                url = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("url") or [""])[0]
+                return self.send_json(200, self.service.search.preview(url))
+            except search.Failed as exc:
+                return self.send_json(exc.code, {"error": str(exc)})
         self.send_json(404, {"error": "no encontrado"})
 
     def do_POST(self):

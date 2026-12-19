@@ -30,7 +30,8 @@ type Handler struct {
 	Full   func() bool   // la biblioteca llegó a su tope de canciones: solo el administrador sigue descargando
 	// Playlist crea, a quien pidió la descarga, la playlist que terminó de bajar (una vez por trabajo).
 	Playlist func(owner, job, name string, paths []string)
-	Covers   media.Thumbs // miniaturas de las carátulas de la búsqueda, en su propia carpeta (ver Cover)
+	Covers   media.Thumbs                    // miniaturas de las carátulas de la búsqueda, en su propia carpeta (ver Cover)
+	Has      func(artist, title string) bool // la canción ya está en la biblioteca (music.Library.Has): Preview la marca
 
 	mu   sync.Mutex
 	arts map[string]string // carátulas de la búsqueda aún sin bajar: clave -> URL de origen
@@ -167,6 +168,33 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, u httpx.User) e
 	for _, it := range out.Items {
 		raw, _ := it["cover"].(string)
 		it["cover"] = h.art(raw)
+	}
+	return httpx.WriteJSON(w, 200, out)
+}
+
+// Preview abre un álbum o playlist de Spotify de «Para descargar»: sus canciones (hasta 200; total dice cuántas son),
+// cada una con have si ya está en la biblioteca. Se marca aquí porque la interfaz solo tiene álbumes y artistas en
+// memoria, no las canciones. El servicio valida el enlace; las carátulas salen por Cover, como en Search.
+func (h *Handler) Preview(w http.ResponseWriter, r *http.Request, u httpx.User) error {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if h.Module.URL == "" {
+		return fs.ErrNotExist
+	}
+	var out map[string]any
+	if err := h.Module.Do(u, "GET", "/preview?url="+url.QueryEscape(r.URL.Query().Get("url")), nil, &out); err != nil {
+		return err
+	}
+	raw, _ := out["cover"].(string)
+	out["cover"] = h.art(raw)
+	tracks, _ := out["tracks"].([]any)
+	for _, x := range tracks {
+		if t, ok := x.(map[string]any); ok {
+			raw, _ := t["cover"].(string)
+			t["cover"] = h.art(raw)
+			artist, _ := t["artist"].(string)
+			title, _ := t["title"].(string)
+			t["have"] = h.Has != nil && h.Has(artist, title)
+		}
 	}
 	return httpx.WriteJSON(w, 200, out)
 }

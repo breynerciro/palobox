@@ -30,6 +30,24 @@ SPOTIFY = {"data": {"searchV2": {
     ] + [{"data": {"__typename": "Playlist", "name": f"De más {i}", "uri": f"spotify:playlist:{i:022d}"}} for i in range(5)]},
 }}}
 
+def pista(i, **extra):
+    return {"__typename": "Track", "name": f"Canción {i}", "uri": f"spotify:track:{i:022d}", "artists": BOMBA,
+            "duration": {"totalMilliseconds": 200500}, **extra}
+
+
+# getAlbum y fetchPlaylist (recortados a lo que se usa), como llegaron de Spotify.
+ALBUM_RAW = {"data": {"albumUnion": {"__typename": "Album", "name": "ASTROPICAL", "uri": "spotify:album:21U3vjlzUXb642LW0Ventl", "artists": BOMBA,
+                                     "date": {"isoString": "2025-03-07T00:00:00Z"}, "coverArt": ART,
+                                     "tracksV2": {"totalCount": 12, "items": [{"track": pista(1)}, {"track": pista(2)}, {"track": {"name": "Sin id", "uri": "x"}}]}}}}
+LIST_RAW = {"data": {"playlistV2": {"__typename": "Playlist", "name": "This Is Bomba Estéreo", "ownerV2": {"data": {"name": "Spotify"}},
+                                    "images": {"items": [{"sources": [{"url": "https://pickasso.spotifycdn.com/image/x", "width": None}]}]},
+                                    "content": {"totalCount": 50, "items": [
+                                        {"itemV2": {"data": {**pista(3), "duration": None, "trackDuration": {"totalMilliseconds": 61000},
+                                                             "albumOfTrack": {"name": "Amanecer", "coverArt": ART}}}},
+                                        {"itemV2": {"data": {"__typename": "Episode", "name": "Un pódcast", "uri": "spotify:episode:0000000000000000000001"}}},
+                                    ]}}}}
+
+
 THUMBS = [{"url": "https://yt3.googleusercontent.com/a=w60-h60", "width": 60}, {"url": "https://yt3.googleusercontent.com/a=w120-h120", "width": 120}]
 SONG = {"title": "To My Love", "videoId": "9aoBANSuuZ4", "artists": [{"name": "Bomba Estéreo", "id": "x"}],
         "album": {"name": "Amanecer", "id": "MPREb_1"}, "year": None, "duration_seconds": 252, "thumbnails": THUMBS}
@@ -38,8 +56,17 @@ ALBUM = {"title": "ASTROPICAL", "browseId": "MPREb_Vr3FvpXjogY", "playlistId": "
 
 
 class Spotify:
-    def __init__(self, raw=SPOTIFY, fail=None, hold=None):
+    def __init__(self, raw=SPOTIFY, fail=None, hold=None, lists=None):
         self.raw, self.fail, self.hold, self.calls = raw, fail, hold, []
+        self.lists = lists or {"album": ALBUM_RAW, "playlist": LIST_RAW}
+
+    def tracks(self, kind, sid):
+        self.calls.append((kind, sid))
+        if self.hold:
+            self.hold.wait(5)
+        if self.fail:
+            raise self.fail
+        return self.lists[kind]
 
     def __call__(self, q):
         self.calls.append(q)
@@ -161,6 +188,59 @@ class CacheTest(unittest.TestCase):
             for q in ("uno", "dos", "tres", "cuatro"):
                 s(q)
         self.assertEqual(list(s.cache), ["dos", "tres", "cuatro"])
+
+
+class PreviewTest(unittest.TestCase):
+    def test_album_con_sus_canciones(self):
+        sp = Spotify()
+        s = search.Search(sp, Falso())
+        al = s.preview("https://open.spotify.com/intl-es/album/21U3vjlzUXb642LW0Ventl?si=x")
+        self.assertEqual({k: v for k, v in al.items() if k != "tracks"},
+                         {"kind": "album", "title": "ASTROPICAL", "artist": "Bomba Estéreo, Rawayana", "year": "2025", "cover": "https://i.scdn.co/image/640",
+                          "url": "https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl", "total": 12})
+        self.assertEqual(al["tracks"][0], {"kind": "track", "title": "Canción 1", "artist": "Bomba Estéreo, Rawayana", "album": "ASTROPICAL", "year": "",
+                                           "duration": 200, "cover": "https://i.scdn.co/image/640", "url": "https://open.spotify.com/track/0000000000000000000001"})
+        self.assertEqual(len(al["tracks"]), 2)  # la que no trae id no pasa por links.clean_url
+        s.preview("https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl")
+        self.assertEqual(sp.calls, [("album", "21U3vjlzUXb642LW0Ventl")])  # la segunda sale de la caché
+
+    def test_playlist_sin_podcast(self):
+        pl = search.Search(Spotify(), Falso()).preview("https://open.spotify.com/playlist/37i9dQZF1DZ06evO2ZpGiQ")
+        self.assertEqual((pl["kind"], pl["title"], pl["artist"], pl["total"], pl["cover"]),
+                         ("playlist", "This Is Bomba Estéreo", "Spotify", 50, "https://pickasso.spotifycdn.com/image/x"))
+        self.assertEqual([(t["title"], t["album"], t["duration"], t["cover"]) for t in pl["tracks"]], [("Canción 3", "Amanecer", 61, "https://i.scdn.co/image/640")])
+
+    def test_tope_de_canciones(self):
+        many = {"data": {"albumUnion": {**ALBUM_RAW["data"]["albumUnion"], "tracksV2": {"totalCount": 300, "items": [{"track": pista(i)} for i in range(250)]}}}}
+        with mock.patch("search.TRACKS", 200):
+            al = search.Search(Spotify(lists={"album": many}), Falso()).preview("https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl")
+        self.assertEqual((len(al["tracks"]), al["total"]), (200, 300))
+
+    def test_solo_albumes_y_playlists_de_spotify(self):
+        sp = Spotify()
+        s = search.Search(sp, Falso())
+        for url in ("https://open.spotify.com/track/35u3Isd3DuXKAEC7JCC0lB", "https://open.spotify.com/artist/06HL4z0CvFAxyc27GXpf02",
+                    "https://www.youtube.com/playlist?list=OLAK5uy_mvW4XcpUMga7Qt_8rvJ06wYDYkcVIef1Q", "https://evil.example/album/21U3vjlzUXb642LW0Ventl", "", None):
+            with self.assertRaises(search.Failed) as cm:
+                s.preview(url)
+            self.assertEqual(cm.exception.code, 400, url)
+        self.assertEqual(sp.calls, [])
+
+    def test_errores_de_spotify(self):
+        s = search.Search(caido(), Falso())
+        with self.assertLogs("spotdl.busqueda", "ERROR"), self.assertRaises(search.Failed) as cm:
+            s.preview("https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl")
+        self.assertEqual(cm.exception.code, 502)
+        self.assertEqual(s.lists, {})  # los errores no se guardan
+        gone = Spotify(lists={"playlist": {"data": {"playlistV2": {"__typename": "NotFound"}}}})
+        with self.assertRaises(search.Failed) as cm:
+            search.Search(gone, Falso()).preview("https://open.spotify.com/playlist/37i9dQZF1DZ06evO2ZpGiQ")
+        self.assertEqual(cm.exception.code, 404)
+        hold = threading.Event()
+        self.addCleanup(hold.set)
+        with mock.patch("search.TIMEOUT", 0.2), self.assertLogs("spotdl.busqueda", "WARNING"), self.assertRaises(search.Failed) as cm:
+            search.Search(Spotify(hold=hold), Falso()).preview("https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl")
+        self.assertEqual(cm.exception.code, 504)
 
 
 if __name__ == "__main__":

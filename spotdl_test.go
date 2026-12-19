@@ -43,6 +43,10 @@ func (f *fakeSpotdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/search":
 		f.lastGet = r.URL.Query().Get("q")
 		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]string{{"kind": "track", "title": "Fuego", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}}})
+	case r.Method == "GET" && r.URL.Path == "/preview":
+		f.lastGet = r.URL.Query().Get("url")
+		json.NewEncoder(w).Encode(map[string]any{"kind": "album", "title": "Amanecer", "cover": "https://i.scdn.co/image/640", "total": 12, "url": f.lastGet,
+			"tracks": []map[string]any{{"title": "Fuego", "artist": "Bomba Estéreo", "cover": "https://i.scdn.co/image/640"}, {"title": "Otra", "artist": "Bomba Estéreo", "cover": "https://evil.example/x.jpg"}}})
 	case r.Method == "POST" && r.URL.Path == "/jobs":
 		var in struct{ URL string }
 		json.NewDecoder(r.Body).Decode(&in)
@@ -205,6 +209,44 @@ func TestSpotdlBusqueda(t *testing.T) {
 	// Sin sesión no se busca.
 	if res, err := http.Get(ana.base + "/api/spotdl/search?q=bomba"); err != nil || res.StatusCode != 401 {
 		t.Fatalf("sin sesión: %v %v", res.StatusCode, err)
+	}
+}
+
+// Abrir un álbum o playlist de «Para descargar»: pasa por el servicio, las carátulas salen por PaloBox y lo que ya está
+// en la biblioteca va marcado.
+func TestSpotdlAbrir(t *testing.T) {
+	fake, ana, a := newSpotdlTest(t)
+	a.spotdl.Has = func(artist, title string) bool { return artist == "Bomba Estéreo" && title == "Fuego" }
+	link := "https://open.spotify.com/album/21U3vjlzUXb642LW0Ventl"
+	res, err := ana.c.Get(ana.base + "/api/spotdl/preview?url=" + url.QueryEscape(link))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Cover  string
+		Total  int
+		Tracks []struct {
+			Title, Cover string
+			Have         bool
+		}
+	}
+	json.NewDecoder(res.Body).Decode(&out)
+	res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Cache-Control") != "private, no-store" || fake.lastGet != link || out.Total != 12 || len(out.Tracks) != 2 {
+		t.Fatalf("abrir: %d %q %q %+v", res.StatusCode, res.Header.Get("Cache-Control"), fake.lastGet, out)
+	}
+	if !strings.HasPrefix(out.Cover, "/api/spotdl/cover/") || out.Tracks[0].Cover != out.Cover || out.Tracks[1].Cover != "" {
+		t.Fatalf("carátulas: %q %+v", out.Cover, out.Tracks)
+	}
+	if !out.Tracks[0].Have || out.Tracks[1].Have {
+		t.Fatalf("en la biblioteca: %+v", out.Tracks)
+	}
+	if res, err := http.Get(ana.base + "/api/spotdl/preview?url=" + url.QueryEscape(link)); err != nil || res.StatusCode != 401 {
+		t.Fatalf("sin sesión: %v %v", res.StatusCode, err)
+	}
+	a.spotdl.Module = module.Module{}
+	if code, _, raw := ana.do("GET", "/api/spotdl/preview?url="+url.QueryEscape(link), nil); code != 404 {
+		t.Fatalf("sin servicio: %d %s", code, raw)
 	}
 }
 

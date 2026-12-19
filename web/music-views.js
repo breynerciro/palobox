@@ -1,5 +1,5 @@
 // Música: las vistas. Inicio, Buscar y Tu biblioteca, y las páginas de álbum, artista y playlist.
-import { $, el, icon, json, plural, joinText, fmtLong, toast, ask, menu, empty, coverColor, lazyImg } from './lib.js';
+import { $, el, icon, json, plural, joinText, fmtLong, clock, toast, ask, menu, empty, coverColor, lazyImg } from './lib.js';
 import { href, go, render, route } from './nav.js';
 import { api, userName } from './session.js';
 import * as offline from './offline.js';
@@ -24,7 +24,8 @@ export function greeting() {
   return h >= 5 && h < 12 ? 'Buenos días' : h >= 12 && h < 19 ? 'Buenas tardes' : 'Buenas noches';
 }
 
-// musicView reparte según la ruta: #/musica, /buscar, /biblioteca, /album/…, /artista/…, /playlist/id, /gustan.
+// musicView reparte según la ruta: #/musica, /buscar, /biblioteca, /album/…, /artista/…, /playlist/id, /gustan,
+// /descargar/album|playlist/id (uno de Spotify, para ver qué trae antes de bajarlo).
 export function musicView(path) {
   const [kind, ...rest] = path.split('/');
   const arg = rest.join('/');
@@ -40,6 +41,7 @@ export function musicView(path) {
     case 'resumen': return summaryView();
     case 'gustan': return likedView();
     case 'descargas': return downloadsView();
+    case 'descargar': return previewView(arg);
   }
   return Promise.resolve(gone('Esta página no existe'));
 }
@@ -385,13 +387,64 @@ function webResults(q, signal, mine, lists) {
       const btn = el('button', { className: 'btn secondary' }, icon('download'), el('span', { className: 'wide', textContent: 'Descargar' }));
       btn.setAttribute('aria-label', `Descargar ${list ? 'la playlist ' : ''}${joinText(x.title, x.artist)}`);
       btn.onclick = () => requestDownloads([{ url: x.url }], btn);
-      return el('li', { className: 'row-wrap' }, el('div', { className: 'row static' }, art, el('div', { className: 'row-text' },
-        el('p', { className: 'ellipsis', textContent: x.title }),
-        el('p', { className: 'muted ellipsis', textContent: joinText(album ? 'Álbum' : list ? 'Playlist' : 'Canción', x.artist, album && x.year) }))), btn);
+      const text = [art, el('div', { className: 'row-text' }, el('p', { className: 'ellipsis', textContent: x.title }),
+        el('p', { className: 'muted ellipsis', textContent: joinText(album ? 'Álbum' : list ? 'Playlist' : 'Canción', x.artist, album && x.year) }))];
+      // Un álbum o playlist de Spotify se abre para ver sus canciones; los de YouTube Music (respaldo) no.
+      const open = SPOTIFY_LIST.exec(x.url);
+      return el('li', { className: 'row-wrap' }, open ? el('a', { className: 'row', href: href('musica', `descargar/${open[1]}/${open[2]}`) }, text)
+        : el('div', { className: 'row static' }, text), btn);
     });
     if (rows.length && !signal.aborted) box.replaceChildren(heading('Para descargar'), el('ul', { className: 'list' }, rows));
   })();
   return box;
+}
+
+const SPOTIFY_LIST = /^https:\/\/open\.spotify\.com\/(album|playlist)\/([A-Za-z0-9]{16,40})$/;
+
+// previewView: un álbum o playlist de Spotify abierto desde «Para descargar», para ver qué trae antes de bajarlo, entero
+// o canción por canción. El servidor marca las que ya están (have): aquí no están las canciones de la biblioteca, solo
+// álbumes y artistas. Trae hasta 200; las demás llegan con «Descargar todo».
+async function previewView(arg) {
+  const url = `https://open.spotify.com/${arg}`;
+  if (!SPOTIFY_LIST.test(url)) return gone('Esta página no existe');
+  const album = arg.startsWith('album/');
+  const what = album ? 'el álbum' : 'la playlist';
+  const back = linkBtn('Volver a Buscar', href('musica', 'buscar'), 'search');
+  if (offline.active) return empty('alert', `No se puede abrir ${what}`, 'Sin conexión no se ve lo que hay para descargar.', back);
+  const r = await api(`/api/spotdl/preview?url=${encodeURIComponent(url)}`).catch(() => null);
+  if (!r?.ok) {
+    const why = r ? await r.text().catch(() => '') : OFFLINE;
+    // «no encontrado» es el 404 de la app: el servicio de descargas está apagado; el del servicio ya trae su mensaje.
+    return empty('alert', `No se pudo abrir ${what}`, why === 'no encontrado' ? 'Las descargas no están activadas en este servidor.' : why || 'Intenta de nuevo en un momento.', back);
+  }
+  const d = await r.json();
+  const art = cover(null);
+  if (d.cover) art.append(lazyImg(d.cover));
+  const all = el('button', { className: 'btn primary' }, icon('download'), 'Descargar todo');
+  all.setAttribute('aria-label', `Descargar todo ${what} ${d.title}`);
+  all.onclick = () => requestDownloads([{ url: d.url }], all);
+  const rows = d.tracks.map((t, i) => {
+    let act;
+    if (t.have) act = el('span', { className: 'muted have' }, icon('check'), 'En PaloBox');
+    else {
+      act = el('button', { className: 'btn secondary' }, icon('download'), el('span', { className: 'wide', textContent: 'Descargar' }));
+      act.setAttribute('aria-label', `Descargar ${joinText(t.title, t.artist)}`);
+      act.onclick = () => requestDownloads([{ url: t.url }], act);
+    }
+    const art = !album && cover(null, { small: true });
+    if (art && t.cover) art.append(lazyImg(t.cover));
+    return el('li', { className: 'row-wrap' }, el('div', { className: 'row static' }, album ? el('span', { className: 'num', textContent: i + 1 }) : art,
+      el('div', { className: 'row-text' }, el('p', { className: 'ellipsis', textContent: t.title }),
+        el('p', { className: 'muted ellipsis', textContent: album ? t.artist : joinText(t.artist, t.album) }))),
+    el('span', { className: 'dur muted', textContent: t.duration ? clock(t.duration) : '' }), act);
+  });
+  const more = d.total - d.tracks.length;
+  return page({
+    label: album ? 'Álbum' : 'Playlist', title: d.title, art, tracks: [], play: false, actions: [all],
+    meta: [d.artist, album && d.year, songs(d.total || d.tracks.length)],
+    body: frag(rows.length ? el('ul', { className: 'list preview' }, rows) : note('No se ven sus canciones, pero Descargar todo las baja.', 'first'),
+      more > 0 && note(`Y ${plural(more, 'canción más', 'canciones más')}: se bajan con Descargar todo.`, 'first')),
+  });
 }
 
 // Uno o varios enlaces pegados: la acción destacada es descargarlo, no buscarlo. downloads() solo dice si el servicio está
@@ -611,7 +664,8 @@ function byGenre(d, tracks, list) {
 
 // page arma una página de colección. meta: textos o nodos bajo el título; actions: botones extra; body: lo que va bajo los botones.
 // shown: las pistas que suenan con Reproducir cuando la lista se puede filtrar.
-function page({ label, title, art, meta, tracks, actions = [], body, shown = () => tracks }) {
+// play: false quita Reproducir y Aleatorio (lo que aún no está en la biblioteca).
+function page({ label, title, art, meta, tracks, actions = [], body, shown = () => tracks, play: playable = true }) {
   document.title = `${title} · PaloBox`;
   const hero = el('header', { className: 'hero' }, art, el('div', { className: 'hero-text' },
     el('p', { className: 'hero-label', textContent: label }), el('h1', { textContent: title }),
@@ -625,7 +679,7 @@ function page({ label, title, art, meta, tracks, actions = [], body, shown = () 
   mix.dataset.act = 'shuffle';
   mix.setAttribute('aria-label', 'Aleatorio');
   mix.setAttribute('aria-pressed', isShuffle());
-  return frag(hero, el('div', { className: 'actions' }, play, mix, actions), body);
+  return frag(hero, el('div', { className: 'actions' }, playable && [play, mix], actions), body);
 }
 const total = (tracks) => { const s = tracks.reduce((n, t) => n + t.dur, 0); return s > 0 && fmtLong(s); };
 const songs = (n) => plural(n, 'canción', 'canciones');

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"palobox/internal/httpx"
 	"palobox/internal/natsort"
@@ -31,12 +32,13 @@ type snapshot struct {
 	artists  []artist
 	albumAt  map[string]int // carpeta -> posición en albums
 	artistAt map[string]int
-	gen      string // huella de catalog: la misma biblioteca da la misma URL, aunque la app se reinicie
-	catalog  []byte // {albums, artists} en JSON, ya comprimido con gzip
+	have     map[string]bool // haveKey de cada pista: Has
+	gen      string          // huella de catalog: la misma biblioteca da la misma URL, aunque la app se reinicie
+	catalog  []byte          // {albums, artists} en JSON, ya comprimido con gzip
 }
 
 func (l *Library) build() (*snapshot, error) {
-	s := &snapshot{albumAt: map[string]int{}, artistAt: map[string]int{}}
+	s := &snapshot{albumAt: map[string]int{}, artistAt: map[string]int{}, have: map[string]bool{}}
 	var err error
 	if s.tracks, err = l.tracks(`ORDER BY t.title`); err != nil {
 		return nil, err
@@ -47,6 +49,7 @@ func (l *Library) build() (*snapshot, error) {
 	for i := range s.tracks {
 		t := &s.tracks[i]
 		t.text, t.titleText = normOf(t.Title+" "+t.Artist+" "+t.Album), normOf(t.Title)
+		s.have[haveKey(t.Artist, t.Title)] = true
 	}
 	if s.fresh, err = l.tracks(`ORDER BY t.mtime DESC, t.path LIMIT 40`); err != nil {
 		return nil, err
@@ -125,6 +128,19 @@ func (l *Library) Catalog(w http.ResponseWriter, r *http.Request, u httpx.User) 
 	}
 	_, err = io.Copy(w, zr)
 	return err
+}
+
+// haveKey es como «Para descargar» decide que algo ya está: primer artista y título, sin mayúsculas ni tildes.
+// Spotify junta los artistas con «, », igual que las etiquetas de lo que bajó spotDL.
+func haveKey(artist, title string) string {
+	first, _, _ := strings.Cut(artist, ", ")
+	return fold(first) + "\n" + fold(title)
+}
+
+// Has dice si la biblioteca ya tiene esa canción (ver haveKey); para marcarla al abrir un álbum o playlist por bajar.
+func (l *Library) Has(artist, title string) bool {
+	s, err := l.snap()
+	return err == nil && s.have[haveKey(artist, title)]
 }
 
 // snap devuelve la instantánea vigente; la primera petición la arma.

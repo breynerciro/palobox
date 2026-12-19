@@ -31,7 +31,15 @@ GET /api/spotdl/search?q=bomba%20estereo
 504 "La búsqueda está tardando. Intenta de nuevo en un momento."
 503
 
-GET /api/spotdl/cover/{clave}                 # carátula de un resultado de la búsqueda
+GET /api/spotdl/preview?url=https://open.spotify.com/album/ID   # o /playlist/ID: sus canciones, antes de bajarlo
+200 preview                                   # Cache-Control: private, no-store
+400 "Solo se pueden abrir álbumes y playlists de Spotify."
+404 "Este álbum ya no está disponible."        # o la playlist; "no encontrado" con SPOTDL_URL sin configurar
+502 "No se pudo abrir. Intenta de nuevo en un momento."
+504 "Está tardando en abrir. Intenta de nuevo en un momento."
+503
+
+GET /api/spotdl/cover/{clave}                 # carátula de un resultado de la búsqueda (o de un álbum o playlist abierto)
 200 imagen                                    # Cache-Control: private, max-age=86400
 404                                           # clave que no salió de una búsqueda
 502 "No se pudo traer la carátula."
@@ -85,6 +93,9 @@ POST /api/spotdl/{id}/retry                   # sin cuerpo
 - Un `POST` repetido de una URL que el mismo usuario ya tiene en cola devuelve el mismo trabajo; otro usuario recibe el suyo.
 - `item` de la búsqueda: `{"kind": "track"|"album", "title", "artist", "album", "year", "duration", "cover", "url"}`
   (lo que no haya, vacío o `0`; `duration` en segundos; `cover` es `/api/spotdl/cover/{clave}`). Ver «Buscar para descargar».
+- `preview`: `{"kind": "album"|"playlist", "title", "artist" (en una playlist, su dueño), "year", "cover", "url", "total",
+  "tracks": [{"title", "artist", "album", "duration", "cover", "url", "have"}, ...]}`. `tracks` trae hasta 200; `total`, cuántas
+  tiene de verdad. `url` de cada canción es `open.spotify.com/track/ID`, para bajarla sola. `have` lo pone la app.
 - La interfaz consulta cada 4 s mientras haya trabajos activos (aunque cambie de vista, para
   que llegue el aviso) y no bloquea la biblioteca si responde `503`.
 
@@ -175,6 +186,24 @@ PaloBox con el mismo nombre. «Descargar» hace el mismo
   `{clave}_t.jpg` en `.palobox/thumbs/descargas/`, aparte de las de la biblioteca (unas 2000; las más viejas
   se borran).
 
+### Abrir un álbum o una playlist
+
+En «Para descargar», tocar un álbum o una playlist de Spotify (no el botón) abre `#/musica/descargar/{album|playlist}/{ID}`:
+su carátula, título, artista o dueño, cuántas canciones trae, «Descargar todo» (el mismo `POST` con el enlace del álbum) y
+cada canción con su propio «Descargar» (el enlace de la canción). Las canciones sueltas y lo que vino de YouTube Music no se
+abren.
+
+- El servicio (`/preview`) usa la consulta `getAlbum` o `fetchPlaylist` del reproductor web, con la misma sesión e
+  identificadores guardados que la búsqueda (si falla, el identificador de esa consulta se olvida, como el de la búsqueda).
+  Una sola consulta con las primeras 200 canciones; si hay más, la vista dice «Y N canciones más: se bajan con Descargar
+  todo». Los pódcast de una playlist se omiten. Mismo tiempo (8 s, sin respaldo: 502 o 504) y la misma caché de 10 min,
+  por enlace.
+- La app marca `have` en cada canción que ya está en la biblioteca, con la regla con que «Para descargar» esconde lo que ya
+  está (primer artista y título, sin mayúsculas ni tildes), y la vista la muestra «En PaloBox», sin botón. Se marca en el
+  servidor porque la interfaz solo guarda álbumes y artistas en memoria, no las canciones (`music.Library.Has`, sobre la
+  instantánea del índice).
+- Las carátulas, del álbum y de cada canción, pasan por `/api/spotdl/cover/{clave}` como las de la búsqueda.
+
 ## Enlaces de YouTube
 
 Se aceptan `youtube.com/watch?v=ID` (también con `music.` o `m.`), `youtu.be/ID` y
@@ -224,6 +253,7 @@ Toda petición, incluida `/health`, lleva `Authorization: Bearer <token>` (si no
 | GET | `/health` | `{"ok":true,"active":N,"spotdl":"4.6.0","yt-dlp":"…","deno":"…"}`; 503 si falta spotDL |
 | GET | `/jobs` | lista de trabajos |
 | GET | `/search?q=` | `{"items":[...]}` de Spotify, o de YouTube Music si falla (ver «Buscar para descargar»); `cover` es la URL de origen; 400 si `q` no tiene de 2 a 100 caracteres, 502/504 si las dos fallan o tardan |
+| GET | `/preview?url=` | un álbum o playlist de Spotify con sus canciones (ver «Abrir un álbum o una playlist»); `cover` es la URL de origen; 400 si no es uno de esos, 404 si ya no existe, 502/504 si Spotify falla o tarda |
 | POST | `/jobs` | `{"url": ...}` → 201 job |
 | POST | `/jobs/{id}/retry` | 200 job en cola; 403 ajeno, 409 si no está en `error` o sin intentos, 429 por límites |
 | DELETE | `/jobs/{id}` | cancela (mata spotDL, ffmpeg e yt-dlp) y quita de la lista, o descarta un aviso |
