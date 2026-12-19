@@ -397,7 +397,7 @@ function webRow(x, sub) {
   if (!artist) {
     btn = el('button', { className: 'btn secondary' }, icon('download'), el('span', { className: 'wide', textContent: 'Descargar' }));
     btn.setAttribute('aria-label', `Descargar ${list ? 'la playlist ' : ''}${joinText(x.title, x.artist)}`);
-    btn.onclick = () => requestDownloads([{ url: x.url }], btn);
+    btn.onclick = () => requestDownloads([{ url: x.url }], btn, { stay: true });
   }
   const text = [art, el('div', { className: 'row-text' }, el('p', { className: 'ellipsis', textContent: x.title }),
     el('p', { className: 'muted ellipsis', textContent: sub ?? joinText(album ? 'Álbum' : list ? 'Playlist' : artist ? 'Artista' : 'Canción', x.artist, album && x.year) }))];
@@ -431,14 +431,14 @@ async function previewView(arg) {
   if (d.cover) art.append(lazyImg(d.cover));
   const all = el('button', { className: 'btn primary' }, icon('download'), 'Descargar todo');
   all.setAttribute('aria-label', `Descargar todo ${what} ${d.title}`);
-  all.onclick = () => requestDownloads([{ url: d.url }], all);
+  all.onclick = () => requestDownloads([{ url: d.url }], all, { stay: true });
   const rows = d.tracks.map((t, i) => {
     let act;
     if (t.have) act = el('span', { className: 'muted have' }, icon('check'), 'En PaloBox');
     else {
       act = el('button', { className: 'btn secondary' }, icon('download'), el('span', { className: 'wide', textContent: 'Descargar' }));
       act.setAttribute('aria-label', `Descargar ${joinText(t.title, t.artist)}`);
-      act.onclick = () => requestDownloads([{ url: t.url }], act);
+      act.onclick = () => requestDownloads([{ url: t.url }], act, { stay: true });
     }
     const art = !album && cover(null, { small: true });
     if (art && t.cover) art.append(lazyImg(t.cover));
@@ -494,8 +494,9 @@ async function linkView(links) {
     btn));
 }
 
-// requestDownloads pide las descargas (enlaces pegados o lo elegido en «Para descargar») y lleva a Tu biblioteca.
-async function requestDownloads(links, btn) {
+// requestDownloads pide las descargas (enlaces pegados o lo elegido en «Para descargar»). Con enlaces pegados lleva a Tu
+// biblioteca; desde «Para descargar» (stay) se queda donde está, para seguir eligiendo, y el botón queda como «En cola».
+async function requestDownloads(links, btn, { stay = false } = {}) {
   btn.disabled = true;
   let bad = 0, why = OFFLINE;
   for (const l of links) { // de a uno: el servicio revisa el tope de la cola en cada pedido
@@ -504,6 +505,11 @@ async function requestDownloads(links, btn) {
   }
   btn.disabled = false;
   if (bad === links.length) return toast(why, { kind: 'warn' });
+  if (stay) {
+    btn.replaceChildren(icon('check'), el('span', { className: 'wide', textContent: 'En cola' }));
+    btn.disabled = true; // ya está en la cola: otro toque la pediría de nuevo
+    return toast('Quedó en la cola. El avance lo ves en Tu biblioteca.', { kind: 'ok' });
+  }
   if (bad) toast(`${plural(bad, 'enlace no se pudo', 'enlaces no se pudieron')} pedir: ${why}`, { kind: 'warn', sticky: true });
   else toast(links.length > 1 ? 'Quedaron pedidos. El avance lo ves aquí, en Tu biblioteca.' : 'Quedó pedido. El avance lo ves aquí, en Tu biblioteca.', { kind: 'ok' });
   setQuery('');

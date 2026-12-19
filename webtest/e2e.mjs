@@ -375,11 +375,13 @@ try {
     await shot('buscar-sin-nada');
 
     if (process.env.E2E_DESCARGA !== '1') return `${kinds}; ${opened} abiertos`;
-    // Una descarga real de una sola canción: llega a la biblioteca y la vista lleva a Tu biblioteca.
+    // Una descarga real de una sola canción: llega a la biblioteca. Desde «Para descargar» la vista se queda en Buscar
+    // y el botón queda como «En cola» (solo un enlace pegado lleva a Tu biblioteca).
     await type(probe);
     await until(section, 'la sección otra vez', 20000);
-    const title = await js(`const li = [...(${section}).querySelectorAll('li')].find((li) => li.querySelector('.muted').textContent.startsWith('Canción')); li.querySelector('button').click(); return li.querySelector('p').textContent;`);
-    await until(`location.hash.includes('biblioteca')`, 'Tu biblioteca después de pedirla');
+    const title = await js(`const li = [...(${section}).querySelectorAll('li')].find((li) => li.querySelector('.muted').textContent.startsWith('Canción')); li.querySelector('button').click(); window.__pedida = li.querySelector('button'); return li.querySelector('p').textContent;`);
+    await until(`window.__pedida.disabled && window.__pedida.textContent === 'En cola'`, 'el botón «En cola»');
+    must(await js(`return location.hash.includes('buscar')`), 'pedir desde «Para descargar» sacó de Buscar');
     await shot('descarga-pedida');
     for (const t0 = Date.now(); ; await sleep(3000)) {
       const jobs = (await api('/api/spotdl')).data.items;
