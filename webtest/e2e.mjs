@@ -245,6 +245,8 @@ try {
     await until(q('#view .quick-tile, #view .card'), 'el inicio de música');
     await shot('musica-inicio');
     must(await js(`return document.querySelectorAll('#mtabs a').length`) === 3, 'la barra inferior de Música debe tener solo Inicio, Buscar y Tu biblioteca');
+    // Sin zoom con gesto; y ningún campo bajo 16 px, porque el iPhone acercaría al enfocarlo y ya no se podría alejar.
+    if (mobile) must(await js(`return /user-scalable=no/.test(document.querySelector('meta[name=viewport]').content) && getComputedStyle(document.documentElement).touchAction === 'pan-x pan-y' && [...document.querySelectorAll('input:not([type=range]), textarea, select')].every((i) => parseFloat(getComputedStyle(i).fontSize) >= 16)`), 'el zoom con gesto sigue activo o hay un campo de menos de 16 px');
     const a = await api('/api/music/artist?path=' + encodeURIComponent(seed.artistPath));
     must(a.status === 200 && a.data.tracks.length, `artista ${a.status}`);
     album = (await api('/api/music/album?path=' + encodeURIComponent(seed.albumPath))).data;

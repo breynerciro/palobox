@@ -40,6 +40,8 @@
 html { transition: --amb .6s; }
 html, body { margin: 0; color: var(--text); }
 html { background: var(--bg); }
+/* Sin zoom con gesto, como una app: Safari de iOS ignora user-scalable=no; esto quita pellizco y doble toque y deja desplazar. */
+html { touch-action: pan-x pan-y; }
 /* El fondo no es un color plano: una luz del color que suena arriba y un reflejo del acento, fijos al desplazar. */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background: radial-gradient(120% 55% at 15% 0%, color-mix(in srgb, var(--amb) 55%, transparent), transparent 70%),

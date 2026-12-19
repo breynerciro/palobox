@@ -12,6 +12,8 @@ let lastHash = ''; // de dónde se entró a Administración, para volver ahí
 let lastView = ''; // vista pintada la última vez: repintarla (buscar mientras se escribe, una acción del panel) no muestra el esqueleto
 const MUSIC = { '': 'inicio', buscar: 'buscar', biblioteca: 'biblioteca' }; // vistas raíz de Música; el resto son páginas de detalle
 
+// Safari de iOS todavía acerca con dos dedos a pesar del viewport y del touch-action: su gesto propio se cancela.
+document.addEventListener('gesturestart', (e) => e.preventDefault());
 window.addEventListener('hashchange', () => !$('#app').hidden && render());
 // Cambiar de sección o de pestaña no se apila en el historial, como en una app nativa:
 // «atrás» recorre las páginas dentro de la sección y no devuelve a la sección anterior.
