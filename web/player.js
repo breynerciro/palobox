@@ -639,6 +639,7 @@ function syncPlayButton() {
 audio.onplay = () => {
   if (held && streaming() && !room.playing) jam.send('play'); // el sistema devolvió el sonido
   held = false;
+  stuckAt = Date.now(); // el vigilante del flujo (paintRemote) cuenta desde que se pide sonar
   syncPlayButton();
 };
 audio.onpause = () => {
@@ -923,7 +924,7 @@ function applyJam(s) {
     order = queue.slice();
     save();
     stream = null;
-    const on = was.playing && !audio.paused;
+    const on = was.playing && (!audio.paused || !!audio.error); // con error: se quiso reanudar una sala que ya no existía
     halt();
     if (on) startRoom({ playing: true });
   }
@@ -1090,14 +1091,17 @@ function streamBlocked(e) {
 // streamLost: el flujo se cortó (red, servidor reiniciado). Se reabre si la sala sigue sonando y la app está a la
 // vista; si no, al volver a la app. Dos cortes seguidos no se insisten: sería un bucle contra un servidor caído.
 let lostAt = 0;
-function streamLost() {
+async function streamLost() {
   stream = null;
   const again = Date.now() - lostAt < 8000;
   lostAt = Date.now();
   if (room?.playing && here) report(`flujo cortado${again ? ' dos veces' : ''} (${document.visibilityState})`);
   if (!streaming() || !room.playing) return;
   if (again || document.visibilityState !== 'visible') return; // wake lo reabre al volver a la app
-  syncRoom();
+  // La sala pudo cerrarse en el servidor (un rato largo en pausa, un reinicio) y aquí seguir la foto vieja: reabrir
+  // su flujo fallaría siempre. Se pide la foto: si la sala sigue, syncRoom reabre; si no, applyJam arma otra con esta cola.
+  await jam.send('state', {}, true);
+  if (streaming() && room.playing && !stream) syncRoom(); // la foto no llegó o era vieja: se reabre como antes
 }
 
 // Con la música sonando en otro dispositivo el audio de aquí está quieto, y en el flujo continuo el audio no
@@ -1107,8 +1111,19 @@ let askedAt = 0;
 let asking = false; // hay una pregunta «state» sin responder
 let edgeAt = 0, edgeWas = 0; // cuándo y hasta dónde había llegado el audio en la última medida
 let edgeTop = 0, grewAt = 0; // lo más lejos que ha llegado y cuándo creció por última vez
+let stuckAt = 0, stuckWas = -1; // desde cuándo el audio del flujo no avanza, y en qué segundo
 function paintRemote() {
   if (!room || pos < 0) return;
+  // Vigilante: el flujo puede quedarse callado sin «ended» ni «error» (la red se traba, el iPhone lo deja morir en
+  // segundo plano) y el reloj de la sala seguiría pintando canciones que no suenan. 12 s sin avanzar es flujo perdido:
+  // se reabre con la app a la vista, o al volver a ella (wake); una página que estuvo congelada lo nota en el primer tic.
+  const ct = audio.currentTime, t0 = Date.now();
+  if (!streaming() || !room.playing || !stream || audio.paused || audio.seeking || ct !== stuckWas) { stuckWas = ct; stuckAt = t0; }
+  else if (t0 - stuckAt > 12000) {
+    stuckAt = t0;
+    report(`flujo trabado (${document.visibilityState})`);
+    streamLost();
+  }
   if (streaming() && room.playing) {
     // En segundo plano el flujo de eventos puede haberse caído y nadie avisa que la sala pasó de pista: se
     // deduce aquí con su mismo reloj (el servidor avanza justo al final), para que la pantalla de bloqueo
