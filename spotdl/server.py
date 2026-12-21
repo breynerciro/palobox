@@ -32,7 +32,7 @@ import urllib.parse
 import links
 import search
 import youtube
-from library import drop_partial, fill_covers, filter_plan, index_library, join_artists, playlist_tracks
+from library import drop_partial, fill_covers, filter_plan, index_library, join_artists, playlist_tracks, split_long
 from results import Feed, failures_from, outcome, song_names
 from store import Store
 
@@ -385,6 +385,8 @@ class Runner:
                     plan.sort(key=lambda s: s.get("list_position") or 0)  # spotDL lo arma en orden de llegada
                     if "/playlist/" in url:
                         self.store.set_songs(jid, [[[s.get("artist"), *(s.get("artists") or [])], s.get("name")] for s in plan])
+                    plan, long = split_long(plan)
+                    missing = missing + long
                     todo, skip = filter_plan(plan, index_library(self.s.music_dir))
                     with open(todofile, "w", encoding="utf-8") as f:
                         json.dump(todo, f, ensure_ascii=False)
@@ -463,6 +465,8 @@ class Runner:
         if "/playlist" in url:  # para reanudar tras un corte y para armar la playlist de la app
             self.store.set_songs(jid, [[[s["artist"], *s["artists"]], s["name"]] for s in songs])
         names = [s["name"] for s in songs]
+        songs, long = split_long(songs)
+        missing = missing + long
         try:
             todo, skipped = filter_plan(songs, index_library(self.s.music_dir), album_rules=False)
         except Exception:  # bajar de más es mejor que perder canciones

@@ -141,6 +141,18 @@ def drop_partial(music_dir, since, titles):
                 log.warning("no se pudo revisar %s: %s", path, exc)
 
 
+MAX_SONG = 3600  # segundos: más de una hora es un programa de radio, un mixtape o un concierto entero
+
+
+def split_long(songs):
+    """(a bajar, fallidas): lo que pasa de MAX_SONG no se descarga y sale en el aviso como «no es música».
+    Sin duración (0) no se puede saber: pasa."""
+    ok = [s for s in songs if (s.get("duration") or 0) <= MAX_SONG]
+    long = [{"url": "", "name": s.get("name") or "", "retry": False, "notmusic": True}
+            for s in songs if (s.get("duration") or 0) > MAX_SONG]
+    return ok, long
+
+
 def filter_plan(songs, index, album_rules=True):
     """(a bajar, saltadas): se salta la canción que ya está en disco con el mismo artista y
     título, ±3 s de duración y un álbum igual o más grande. Si llega un sencillo y en disco está

@@ -164,6 +164,13 @@ class FiltroTest(unittest.TestCase):
         # de_samba.m4a tampoco tiene título, pero no es una canción del trabajo
         self.assertEqual(sorted(os.listdir(self.music)), ["buena.m4a", "danada.m4a", "de_samba.m4a", "nota.txt", "vieja.m4a"])
 
+    def test_mas_de_una_hora_no_se_baja(self):
+        radio, sin_dato = self.cancion(dur=5184), self.cancion(dur=0)
+        radio["name"] = "G-Unit Radio"
+        ok, largas = library.split_long([self.cancion(dur=3600), radio, sin_dato])
+        self.assertEqual(len(ok), 2)
+        self.assertEqual(largas, [{"url": "", "name": "G-Unit Radio", "retry": False, "notmusic": True}])
+
     def test_m4a_ilegible_no_frena(self):
         biblioteca(self.music, [("Penyair", "La Ley del Todo", "Nada", 180, 12)])
         with mock.patch("library.read_tags", side_effect=ValueError("dañado")):
