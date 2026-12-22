@@ -1,9 +1,9 @@
 // Reproductor de música: cola, aleatorio, repetir y la barra que sigue sonando al cambiar de sección.
 import { tv } from './tv.js';
-import { $, icon, setIcon, json, joinText, lazyImg, toast, clock, menu, coverColor, note, report } from './lib.js';
+import { $, icon, eq, setIcon, json, joinText, lazyImg, toast, clock, menu, coverColor, note, report, closeSheet } from './lib.js';
 import { thumbUrl, go } from './nav.js';
 import { api } from './session.js';
-import { ensureLib, markLikes, toggleLike, liked, pickPlaylist } from './music.js';
+import { ensureLib, markLikes, toggleLike, pop, liked, pickPlaylist } from './music.js';
 import * as jam from './jam.js';
 import * as offline from './offline.js';
 // Los paneles (cola, dispositivos y jam) y los gestos viven aparte; leen el estado con state() y cambian la
@@ -11,7 +11,7 @@ import * as offline from './offline.js';
 import { paintQueue, openQueue } from './player-queue.js';
 import { openLyrics, lyricsTick, lyricsSource } from './lyrics.js';
 import { paintJam } from './player-jam.js';
-import './player-gestures.js';
+import { step } from './player-gestures.js';
 export { joinJam } from './player-jam.js';
 
 export const audio = new Audio();
@@ -302,6 +302,11 @@ function hop(stuck = false) {
 }
 // se acabó lo agregado antes de tiempo, o se trabó en un hueco: no hay timeupdate que lo pida
 audio.addEventListener('waiting', () => { if (deck?.mse) { hop(); mseFeed(); } });
+// Entre el toque y el primer sonido el botón ya dice «pausar» y el reloj corre: body.buffering pinta un aro en el
+// botón (style.css) para que se vea que el audio viene en camino. Cargar en pausa (restaurar la cola) no cuenta.
+const buffering = (on) => document.body.classList.toggle('buffering', on);
+for (const ev of ['waiting', 'loadstart']) audio.addEventListener(ev, () => buffering(!audio.paused));
+for (const ev of ['playing', 'pause', 'error', 'ended']) audio.addEventListener(ev, () => buffering(false));
 // Vigilante: «waiting» llega una sola vez y, trabado, no hay timeupdate ni trozos nuevos que reintenten el salto.
 // Trabado es avanzar menos de 0,2 s en un segundo: Safari puede mover currentTime unos milisegundos sin sonar.
 // Se avisa al servidor (report) para tener el registro del celular si vuelve a pasar.
@@ -395,22 +400,34 @@ function load(i, { play = true, at = 0 } = {}) {
   } else curPath = t.path; // aquí solo se pinta: el audio es el flujo de la sala (syncStream)
   present(t, at);
 }
+// swapCover: la carátula anterior se queda debajo hasta que la nueva cargue (y termine de fundirse) o falle; vaciar
+// primero dejaba ver el marcador entre canciones. Solo se guarda la última que cargó: con la pantalla completa
+// cerrada las nuevas no cargan y no se acumulan.
+function swapCover(box, t) {
+  const [glyph, img] = cover(t);
+  const old = [...box.querySelectorAll('img.ok')].at(-1);
+  box.replaceChildren(...[glyph, old, img].filter(Boolean));
+  // Solo la vigente quita la de abajo: una intermedia que carga o falla tarde (dos «siguiente» seguidos) dejaba el marcador.
+  img.addEventListener('load', () => img.isConnected && setTimeout(() => old?.remove(), 250)); // el fundido de .cover img dura --med
+  img.addEventListener('error', () => box.lastChild === old && old.remove()); // sin carátula nueva no se queda la de otra canción (lazyImg ya quitó la que falló)
+  return img;
+}
 // present pinta la pista en la barra, la pantalla completa y la pantalla de bloqueo.
+let shown = ''; // la pista pintada: repintar la misma no relanza el fundido del título
 function present(t, at) {
   const sub = joinText(t.artist, t.album);
-  for (const [titleEl, subEl, coverEl] of [['#now', '#now-sub', '#player-cover'], ['#np-title', '#np-sub', '#np-cover']]) {
-    $(titleEl).textContent = t.title;
-    $(subEl).textContent = sub;
-    $(coverEl).replaceChildren(...cover(t));
-  }
+  if (t.path !== shown) $('.np-text').animate?.([{ opacity: 0 }, { opacity: 1 }], 140);
+  shown = t.path;
+  $('#now').textContent = $('#np-title').textContent = t.title;
+  $('#now-sub').textContent = $('#np-sub').textContent = sub;
+  swapCover($('#np-cover'), t);
   // El color de la carátula tiñe el reproductor y el fondo de la app (--amb, style.css); sin carátula queda el de siempre.
-  const art = $('#player-cover img'); // la de la barra: la de pantalla completa no carga mientras está cerrada
+  const art = swapCover($('#player-cover'), t); // la de la barra: la de pantalla completa no carga mientras está cerrada
   // El color anterior se queda hasta que cargue la nueva: quitarlo antes hace parpadear el fondo entre canciones.
   const amb = document.documentElement.style;
-  if (!art) amb.removeProperty('--amb');
-  art?.addEventListener('load', () => { if (art.isConnected) amb.setProperty('--amb', coverColor(art) ?? ''); });
+  art.addEventListener('load', () => { if (art.isConnected) amb.setProperty('--amb', coverColor(art) ?? ''); });
   // Si falla, lazyImg ya la quitó; el color se quita solo si en la barra no quedó otra carátula (la de la pista siguiente).
-  art?.addEventListener('error', () => { if (!$('#player-cover img')) amb.removeProperty('--amb'); });
+  art.addEventListener('error', () => { if (!$('#player-cover img')) amb.removeProperty('--amb'); });
   for (const b of document.querySelectorAll('#player .like, #np .like')) b.dataset.like = t.path;
   for (const s of seeks) setSeek(s, t.dur ? Math.min(1, at / t.dur) : 0); // una canción retomada a medias no arranca con la barra en cero
   paintTimes(at, t.dur);
@@ -569,7 +586,7 @@ document.addEventListener('click', (e) => {
 for (const b of document.querySelectorAll('#player .like, #np .like')) {
   b.onclick = () => {
     const t = queue[pos];
-    if (!t || !liked.has(t.path)) return void (b.dataset.like && toggleLike(b.dataset.like));
+    if (!t || !liked.has(t.path)) return void (b.dataset.like && (pop(b), toggleLike(b.dataset.like)));
     menu(b, `Guardar ${t.title}`, [
       { icon: 'list-plus', label: 'Agregar a playlist…', run: () => pickPlaylist(b, t) },
       { icon: 'heart', label: 'Quitar de Canciones que te gustan', run: () => toggleLike(t.path) },
@@ -610,12 +627,16 @@ for (const [sel, path] of [['#np-title', (t) => `album/${t.albumPath}`], ['#np-s
 // markPlaying resalta en la vista la pista que suena y pone al día los botones compartidos.
 export function markPlaying() {
   const current = queue[pos]?.path;
+  const paused = $('#np').classList.contains('paused'); // la pone syncPlayButton de inmediato; body.paused espera 600 ms
   for (const r of document.querySelectorAll('[data-track]')) {
     const on = r.dataset.track === current;
     if (!on && !r.classList.contains('playing')) continue; // ni estaba ni queda marcada: una lista larga no se reescribe entera
     r.classList.toggle('playing', on);
     if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
-    r.querySelector('.num')?.replaceChildren(on ? icon(playing() ? 'play' : 'pause') : r.dataset.n); // el número lo dejó trackList (music.js)
+    r.classList.toggle('paused', on && paused);
+    const num = r.querySelector('.num');
+    if (!on) { num?.replaceChildren(r.dataset.n); r.querySelector('.cover .eq')?.remove(); } // el número lo dejó trackList (music.js)
+    else if (!r.querySelector('.eq')) { num?.replaceChildren(eq()); r.querySelector('.cover.small')?.append(eq()); } // ya puestos no se rehacen: la animación no reinicia
   }
   syncToggles();
 }
@@ -626,6 +647,7 @@ let pausedTimer;
 function syncPlayButton() {
   clearTimeout(pausedTimer);
   const on = playing();
+  $('#np').classList.toggle('paused', !on); // de inmediato, para la carátula que se encoge; body.paused espera 600 ms y esconde la barra
   if (on) document.body.classList.remove('paused');
   else pausedTimer = setTimeout(() => !playing() && document.body.classList.add('paused'), 600);
   for (const b of [$('#playpause'), $('#np-play')]) {
@@ -704,6 +726,9 @@ for (const s of seeks) {
     if (dur()) seekTo((s.value / 1000) * dur());
     seeking = false;
   };
+  // .dragging agranda la bola mientras se arrastra (style.css); por JS: en Safari de iOS :active no llega a la bola.
+  s.addEventListener('pointerdown', () => s.classList.add('dragging'));
+  for (const ev of ['pointerup', 'pointercancel', 'change', 'blur']) s.addEventListener(ev, () => s.classList.remove('dragging'));
 }
 function setVolume(v) {
   audio.volume = Math.min(1, Math.max(0, v));
@@ -748,10 +773,10 @@ export function toggle() {
   jam.send(room.playing ? 'pause' : 'play'); // suena en otro dispositivo: este es el control remoto
 }
 $('#playpause').onclick = $('#np-play').onclick = toggle;
-$('#next').onclick = $('#np-next').onclick = () => next();
-$('#prev').onclick = $('#np-prev').onclick = prev;
+$('#next').onclick = $('#np-next').onclick = (e) => step(1, next, e);
+$('#prev').onclick = $('#np-prev').onclick = (e) => step(-1, prev, e);
 $('#player-open').onclick = () => $('#np').showModal();
-$('#np-close').onclick = () => $('#np').close();
+$('#np-close').onclick = () => closeSheet($('#np'));
 // Controles de la pantalla de bloqueo y la notificación. iOS decide qué botones muestra cuando empieza a sonar
 // cada pista: con «adelantar/atrasar» registrados, o sin «siguiente/anterior» en ese momento, pone los de ±10 s.
 // Por eso se registran de nuevo con cada pista y los de salto quedan explícitamente apagados.
@@ -885,6 +910,7 @@ export function restore(name) {
 export function reset() {
   halt();
   audio.removeAttribute('src');
+  buffering(false);
   jam.close();
   if (deck) URL.revokeObjectURL(deck.url);
   deck = null;
@@ -1093,6 +1119,7 @@ function streamBlocked(e) {
 let lostAt = 0;
 async function streamLost() {
   stream = null;
+  buffering(false);
   const again = Date.now() - lostAt < 8000;
   lostAt = Date.now();
   if (room?.playing && here) report(`flujo cortado${again ? ' dos veces' : ''} (${document.visibilityState})`);

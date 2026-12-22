@@ -76,12 +76,17 @@ export async function toggleLike(path) {
   if (!r?.ok) { set(!on); return toast('No se pudo guardar el me gusta.', { kind: 'warn' }); }
   if (route().path === 'gustan') render();
 }
+// pop: el rebote va solo en el corazón tocado y solo al marcar; markLikes recorre todos los de la pantalla.
+export function pop(b) {
+  b.classList.add('pop');
+  b.addEventListener('animationend', () => b.classList.remove('pop'), { once: true }); // si se queda, rebota cada vez que el diálogo se abre
+}
 function likeButton(t) {
   const b = el('button', { className: 'icon-btn like' }, icon('heart'));
   b.dataset.like = t.path;
   b.setAttribute('aria-label', `Me gusta: ${t.title}`);
   b.setAttribute('aria-pressed', liked.has(t.path));
-  b.onclick = () => toggleLike(t.path);
+  b.onclick = () => { if (!liked.has(t.path)) pop(b); toggleLike(t.path); };
   return b;
 }
 
@@ -444,14 +449,15 @@ export function saveButton(kind, x) {
 
 // trackList pinta pistas reproducibles. covers: carátula junto al título (listas de varios álbumes);
 // sub: texto bajo el título; extra(t, i): acciones de menú de la vista; onMove(de, a): permite reordenar arrastrando.
-export function trackList(tracks, { covers = false, sub = (t) => t.artist, extra, onMove } = {}) {
+// solo: la fila pone a sonar esa canción sola (lo que sigue lo sugiere el servidor) y no la lista entera.
+export function trackList(tracks, { covers = false, sub = (t) => t.artist, extra, onMove, solo = false } = {}) {
   return swipeQueue(tracks, el('ul', { className: `list tracks${covers ? ' covers' : ''}` }, tracks.map((t, i) => {
     const b = el('button', { className: 'row' }, el('span', { className: 'num', textContent: i + 1 }), covers && cover(t.albumPath, { small: true }),
       el('div', { className: 'row-text' }, el('p', { className: 'ellipsis', textContent: t.title }), el('p', { className: 'muted ellipsis', textContent: sub(t) })));
     b.dataset.track = t.path;
     b.dataset.n = i + 1; // markPlaying vuelve a poner el número sin contar filas
     b.setAttribute('aria-label', `Reproducir ${joinText(t.title, t.artist)}`);
-    b.onclick = () => playAt(tracks, i);
+    b.onclick = () => (solo ? playAt([t], 0) : playAt(tracks, i));
     const more = el('button', { className: 'icon-btn more' }, icon('more'));
     more.setAttribute('aria-label', `Más acciones para ${t.title}`);
     more.setAttribute('aria-haspopup', 'menu');

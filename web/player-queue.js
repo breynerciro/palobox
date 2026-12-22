@@ -1,6 +1,6 @@
 // Cola: la pista que suena, lo que el usuario puso en cola («En la cola») y lo que sigue de la lista o las
 // sugerencias. Cada fila se arrastra por su agarre; Editar deja elegir varias para subirlas o quitarlas.
-import { $, el, icon, joinText, toast, plural, sheetDrag } from './lib.js';
+import { $, el, icon, eq, joinText, toast, plural, sheetDrag, closeSheet } from './lib.js';
 import { state, cover, playing, toggle, jumpTo, setTail, REPEAT } from './player.js';
 
 const QUEUE_MAX = 100; // filas pintadas; una cola de miles de pistas no cabe en una lista cómoda
@@ -23,7 +23,8 @@ function queueRow(t, i) {
   const text = el('div', { className: 'row-text' }, el('p', { className: 'ellipsis', textContent: t.title }), el('p', { className: 'muted ellipsis', textContent: joinText(t.artist, t.auto && 'Sugerida') }));
   const art = el('span', { className: 'cover small', style: '--tc: var(--t-audio)' }, cover(t));
   if (i === pos) { // la que suena: se pausa y se reanuda desde aquí
-    const b = el('button', { className: 'row playing' }, art, text);
+    art.append(eq());
+    const b = el('button', { className: playing() ? 'row playing' : 'row playing paused' }, art, text);
     b.setAttribute('aria-current', 'true');
     b.onclick = toggle;
     const pp = el('button', { className: 'icon-btn queue-play' }, icon(playing() ? 'pause' : 'play'));
@@ -150,10 +151,17 @@ function paintQueueFoot(rest) {
   $('#queue-foot').replaceChildren(top, rm);
 }
 export function openQueue() { $('#queue').showModal(); paintQueue(); }
-$('#queue-close').onclick = () => $('#queue').close();
-$('#queue').onclick = (e) => e.target === e.currentTarget && e.currentTarget.close(); // clic en el telón
+$('#queue-close').onclick = () => closeSheet($('#queue'));
+$('#queue').onclick = (e) => e.target === e.currentTarget && closeSheet(e.currentTarget); // clic en el telón
 $('#queue-edit').onclick = () => { editing = !editing; picked.clear(); paintQueue(); };
-$('#queue-clear').onclick = () => { setTail([], 0); toast('Se quitó lo que seguía en la cola.', { kind: 'ok' }); };
+$('#queue-clear').onclick = () => {
+  const { queue, pos, manual } = state();
+  const rest = queue.slice(pos + 1);
+  if (!rest.length) return;
+  setTail([], 0);
+  // setTail pasa por la sala cuando hay jam, así que deshacer también.
+  toast('Se quitó lo que seguía en la cola.', { kind: 'ok', action: { label: 'Deshacer', run: () => { setTail(rest, manual); toast('La cola volvió.', { kind: 'ok' }); } } });
+};
 $('#queue').addEventListener('close', () => { editing = false; picked.clear(); $('#queue').classList.remove('full'); });
 // En celular la cola es una hoja a media pantalla que se arrastra desde cualquier parte: hacia arriba se abre completa
 // y hacia abajo se encoge o se cierra.

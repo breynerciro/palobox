@@ -29,6 +29,12 @@ export function icon(name, cls) {
   s.append(u);
   return s;
 }
+// eq: los tres palos del logo, para la fila que suena (style.css los mueve con .playing y los deja quietos con .paused).
+export function eq() {
+  const e = el('span', { className: 'eq' }, el('i'), el('i'), el('i'));
+  e.setAttribute('aria-hidden', 'true');
+  return e;
+}
 export const setIcon = (btn, name) => btn.querySelector('use').setAttribute('href', '#i-' + name);
 
 // Registro de reproducción: los últimos pasos del reproductor, en memoria. Cuando algo falla (report) se mandan al
@@ -61,10 +67,15 @@ export const clock = (s) => (isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.
 export const fmtLong = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
 export const joinText = (...parts) => parts.filter(Boolean).join(' · ');
 
-// Imagen con aparición suave; si no carga, se queda el ícono de respaldo que hay debajo.
+// Imagen con aparición suave; si no carga, se queda el ícono de respaldo que hay debajo. La que llega enseguida ya
+// estaba en caché: sale sin fundido, para que volver a una vista ya vista no se sienta como recargarla.
 export function lazyImg(src, alt = '') {
   const img = el('img', { src, alt, loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' });
-  img.onload = () => img.classList.add('ok');
+  const born = performance.now();
+  img.onload = () => {
+    if (performance.now() - born < 60) img.style.transition = 'none'; // shortcut: umbral a ojo, se ajusta en el teléfono real
+    img.classList.add('ok');
+  };
   img.onerror = () => img.remove();
   return img;
 }
@@ -84,9 +95,15 @@ export function toast(text, { kind = '', sticky = false, action = null } = {}) {
   act.hidden = !action;
   act.textContent = action?.label ?? '';
   act.onclick = action?.run ?? null;
-  if (!sticky) toastTimer = setTimeout(() => (t.hidden = true), 5000);
+  if (!sticky) toastTimer = setTimeout(hideToast, kind === 'ok' && !action ? 3000 : 5000); // un error o un botón piden más tiempo
 }
-$('#toast-close').onclick = () => ($('#toast').hidden = true);
+// hideToast: sale con la transición de .out y solo entonces se esconde; un aviso nuevo en el camino la cancela.
+function hideToast() {
+  clearTimeout(toastTimer);
+  $('#toast').classList.add('out');
+  toastTimer = setTimeout(() => ($('#toast').hidden = true), 160);
+}
+$('#toast-close').onclick = hideToast;
 
 // Diálogo de confirmación o nombre (reemplaza confirm/prompt del navegador)
 
@@ -169,21 +186,39 @@ export function deviceName(ua) {
   return os ? `${br ?? 'Navegador'} en ${os}` : br ?? 'Dispositivo desconocido';
 }
 
-// coverColor: el tono medio de una carátula ya cargada, con luz fija (30 %) para que el texto blanco siempre
-// se lea encima; null si el canvas falla.
+// dominant: el color con más presencia entre los píxeles (RGBA) de una carátula, no el promedio: rojo y azul daban
+// un morado gris. Cada píxel vota por su tono (12 franjas de 30°) con su croma, así negros, blancos y grises casi
+// no cuentan; gana la franja más votada junto con sus vecinas. Luz fija (30 %) para que el texto blanco se lea encima.
+const hue = (r, g, b, max, d) => (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4); // de 0 a 6
+export function dominant(px) {
+  const bins = Array.from({ length: 12 }, () => [0, 0, 0, 0]); // peso y suma de r, g, b
+  for (let i = 0; i < px.length; i += 4) {
+    const [r, g, b] = [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255];
+    const max = Math.max(r, g, b);
+    const d = max - Math.min(r, g, b);
+    if (d < .08 || max < .12) continue;
+    const h = hue(r, g, b, max, d);
+    const bin = bins[Math.floor(h * 2) % 12];
+    [d, r * d, g * d, b * d].forEach((v, k) => { bin[k] += v; });
+  }
+  // La franja se suma con sus dos vecinas: un rojo repartido a los dos lados de un borde no pierde contra otro color.
+  const near = bins.map((_, i) => [0, 1, 2, 3].map((k) => bins[(i + 11) % 12][k] + bins[i][k] + bins[(i + 1) % 12][k]));
+  const [w, r, g, b] = near.reduce((best, n) => (n[0] > best[0] ? n : best));
+  if (w < px.length / 4 * .02) return 'hsl(0 0% 30%)'; // carátula en blanco y negro: gris, no un tono inventado
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  const h = hue(r, g, b, max, d);
+  const l = (max + Math.min(r, g, b)) / 2 / w;
+  const s = d / w / (1 - Math.abs(2 * l - 1) || 1);
+  return `hsl(${Math.round(h * 60) % 360} ${Math.round(Math.min(70, s * 130))}% 30%)`;
+}
+
+// coverColor: el color dominante de una carátula ya cargada; null si el canvas falla.
 export function coverColor(img) {
   try {
     const c = el('canvas', { width: 8, height: 8 }).getContext('2d');
     c.drawImage(img, 0, 0, 8, 8);
-    const px = c.getImageData(0, 0, 8, 8).data;
-    let [r, g, b] = [0, 0, 0];
-    for (let i = 0; i < px.length; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; }
-    [r, g, b] = [r, g, b].map((v) => v / 64 / 255);
-    const max = Math.max(r, g, b);
-    const d = max - Math.min(r, g, b);
-    const h = !d ? 0 : max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    const s = d / (1 - Math.abs(2 * max - d - 1) || 1);
-    return `hsl(${Math.round(h * 60 + 360) % 360} ${Math.round(Math.min(70, s * 130))}% 30%)`;
+    return dominant(c.getImageData(0, 0, 8, 8).data);
   } catch { return null; }
 }
 
@@ -237,3 +272,51 @@ export function sheetDrag(d, scroller, { grow = false } = {}) {
   d.addEventListener('touchcancel', end);
 }
 sheetDrag($('#menu'), $('#menu'));
+
+// closeSheet: en celular el reproductor, la cola y dispositivos bajan antes de cerrarse, igual que al arrastrarlos
+// (su flecha, su X, el telón y Escape cerraban en seco). En escritorio y televisor cierra de una, sin esperar.
+// Va por JS y no con overlay allow-discrete: Safari no lo soporta.
+export async function closeSheet(d) {
+  if (!d.open || d.classList.contains('closing')) return;
+  if (matchMedia('(max-width: 899px)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    d.classList.add('closing'); // funde el telón (style.css)
+    d.style.transition = 'transform 180ms var(--ease)';
+    d.style.transform = 'translateY(100%)';
+    await sleep(180);
+    d.classList.remove('closing');
+  }
+  d.close();
+  d.style.transform = d.style.transition = '';
+}
+const SHEETS = '#np, #queue, #jam';
+for (const d of document.querySelectorAll(SHEETS)) d.addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(d); }); // Escape
+
+// «Atrás» cierra lo que está encima: la tecla o el gesto de atrás (Android, el borde en el iPhone, el televisor)
+// retrocede en el historial. Por eso cada diálogo que se abre deja una entrada (con cuántos hay abiertos): atrás lo
+// cierra en vez de mover la página de abajo. Con toggle y no beforetoggle: llega después de que un menú ya navegó,
+// y no deshace esa navegación. Donde el navegador no manda toggle en los diálogos, todo queda como antes.
+const modals = () => [...document.querySelectorAll('dialog:modal')];
+const depth = () => history.state?.dialog ?? 0;
+if (depth()) history.go(-depth()); // recargada con diálogos abiertos: sus entradas sobreviven y ellos no; se sale de ellas (misma página debajo, no repinta)
+let backing = false; // hay un retroceso en camino: dos diálogos cerrados en el mismo turno no retroceden dos veces cada uno
+document.addEventListener('toggle', (e) => {
+  if (!(e.target instanceof HTMLDialogElement)) return;
+  const n = modals().length;
+  // Un menú que abre otro diálogo deja libre su entrada: se reutiliza, y atrás no da un paso en falso.
+  if (e.newState === 'open') history[depth() < n ? 'pushState' : 'replaceState']({ ...history.state, dialog: n }, '');
+  // Se cerró con su botón: su entrada sobra. Un turno después: si al cerrarse navega (un nombre y luego ir a la
+  // playlist), la entrada actual ya es la nueva y no se retrocede sobre ella.
+  else setTimeout(() => {
+    const extra = depth() - modals().length;
+    if (extra <= 0 || backing) return;
+    backing = true;
+    history.go(-extra);
+  });
+}, true);
+addEventListener('hashchange', () => (backing = false)); // una navegación cancela el retroceso y su popstate no llega
+addEventListener('popstate', () => {
+  backing = false;
+  const open = modals();
+  if (open.length < depth()) return history.back(); // entrada de un diálogo que ya no está (cerró y navegó)
+  for (const d of open.slice(depth())) d.matches(SHEETS) ? closeSheet(d) : d.close();
+});

@@ -63,16 +63,20 @@ async function load(t) {
   for (const b of boxes) b.scrollTop = 0;
 }
 
-// mark pone en blanco lo cantado hasta el segundo cur y deja el verso que suena a un tercio del alto de cada caja.
+// Leer a mano la letra a pantalla completa pausa el seguimiento unos segundos: si no, cada verso devuelve al que suena.
+let handsAt = 0;
+for (const ev of ['touchstart', 'touchmove', 'wheel']) $('#lyrics-body').addEventListener(ev, () => (handsAt = Date.now()), { passive: true });
+// mark apaga lo cantado hasta el segundo cur, resalta el verso que suena (.now) y lo deja a un tercio del alto de cada caja.
 function mark(cur, now = false) {
   let i = -1;
   while (i + 1 < sync.length && sync[i + 1].at <= cur + 0.25) i++;
   if (i === active && !now) return;
-  sync.forEach((l, k) => l.nodes.forEach((n) => n.classList.toggle('sung', k <= i)));
+  sync.forEach((l, k) => l.nodes.forEach((n) => { n.classList.toggle('sung', k <= i); n.classList.toggle('now', k === i); }));
   active = i;
   const behavior = now || reduce.matches ? 'auto' : 'smooth';
   [$('#np-lyrics-body'), $('#lyrics-body')].forEach((b, k) => {
     const n = sync[Math.max(0, i)]?.nodes[k];
+    if (k && !now && Date.now() - handsAt < 4000) return; // la tarjeta pequeña (k = 0) no se desplaza a mano
     if (n && b.isConnected) b.scrollTo({ top: Math.max(0, n.offsetTop - b.offsetTop - b.clientHeight / 3), behavior });
   });
 }

@@ -30,8 +30,12 @@
   --ease: cubic-bezier(.2, .8, .2, 1);
   --fast: 120ms;
   --med: 220ms;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --sys: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --display: Archivo, var(--sys); /* solo titulares: condensada y pesada, la misma de la página de descarga */
+  font-family: var(--sys);
 }
+/* La entrega el servidor (main.go, /app/archivo.woff2); variable en peso y ancho. */
+@font-face { font-family: Archivo; src: url(/app/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -69,7 +73,7 @@ dialog:focus-visible { outline: none; }
   font: inherit; font-weight: 600; color: inherit; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; border: 0; border-radius: 999px; text-decoration: none;
-  transition: opacity var(--fast), background-color var(--fast), transform var(--fast);
+  transition: opacity var(--fast) var(--ease), background-color var(--fast) var(--ease), transform var(--fast) var(--ease);
 }
 .btn { padding: 0 18px; }
 .btn.small { min-height: 36px; padding: 0 14px; font-size: .9rem; }
@@ -88,9 +92,18 @@ dialog:focus-visible { outline: none; }
 .icon-btn { width: 44px; padding: 0; background: none; color: var(--text); }
 .icon-btn.small { width: 32px; min-height: 32px; }
 .icon-btn.small svg { width: 18px; height: 18px; }
-.btn:active, .icon-btn:active, .row:active, .card:active { opacity: .6; }
+.btn:active, .icon-btn:active { opacity: .6; }
 /* Al presionar, el botón además cede un poco: se siente que respondió. */
 .btn:active, .icon-btn:active, .chip:active { transform: scale(.97); }
+.play-big:active { transform: scale(.92); } /* en 56 px o más, .97 no se alcanza a ver */
+/* Filas: un velo que entra de una y sale despacio; bajar la opacidad apagaba la carátula y se leía como deshabilitado. */
+.row, .menu-item { transition: background-color 200ms; }
+:is(.row, .menu-item):active { background-color: rgb(255 255 255 / .06); transition-duration: 0s; }
+.queue-btn { transition: opacity 200ms; }
+#queue-foot .queue-btn:active { opacity: .6; transition-duration: 0s; } /* con el id: si no, gana el opacity: 1 de #queue-foot */
+/* Tarjetas: ceden sin apagarse. En el televisor mandan el foco y su scale. */
+html:not(.tv) :is(.card, .quick-tile, .top-result) { transition: transform 140ms var(--ease); }
+html:not(.tv) :is(.card, .quick-tile, .top-result):active { transform: scale(.97); }
 
 /* ---- Login ---- */
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 24px var(--gutter); }
@@ -98,6 +111,11 @@ dialog:focus-visible { outline: none; }
 .logo { display: block; width: 96px; height: 96px; margin: 0 auto 14px; filter: drop-shadow(0 12px 28px rgb(20 184 166 / .35)); }
 .login h1 { font-size: 1.75rem; letter-spacing: -.02em; }
 .login .muted { margin: 6px 0 28px; }
+/* Arranque: si la sesión tarda, el logo late (solo opacidad) para que no parezca colgada. */
+#boot { text-align: center; }
+#boot .wordmark { font-size: 1.75rem; }
+#boot .logo { animation: boot 1s ease-in-out .6s infinite alternate; }
+@keyframes boot { to { opacity: .35; } } /* parte de la opacidad plena: pulse arrancaba en .2 y el logo daba un salto */
 .login form { display: grid; gap: 8px; text-align: left; }
 label { font-size: .9rem; font-weight: 600; color: var(--muted); }
 input:not([type=range]) {
@@ -119,6 +137,8 @@ input:not([type=range]):focus { border-color: var(--accent); outline: none; box-
   /* el borde de abajo se desvanece: sin esto la barra se ve como una franja sobre el fondo */
   -webkit-mask-image: linear-gradient(#000 calc(100% - 14px), transparent); mask-image: linear-gradient(#000 calc(100% - 14px), transparent);
 }
+/* Arriba del todo en álbum, artista o playlist la barra no pinta nada: su velo sobre el color de la carátula se veía como un escalón. */
+body:not(.scrolled):has(#view .hero) .topbar { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .topbar-row { display: flex; align-items: center; gap: 4px; min-height: 44px; margin: 0 -8px 0 -4px; }
 .spacer { flex: 1; }
 .back { max-width: 60%; }
@@ -139,6 +159,10 @@ input:not([type=range]):focus { border-color: var(--accent); outline: none; box-
 /* Esqueletos mientras carga */
 .skeleton { background: linear-gradient(90deg, var(--surface) 0%, var(--surface-2) 50%, var(--surface) 100%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
+/* Esqueleto de Inicio y sitio guardado para sus filas tardías: la forma de los mosaicos y las tarjetas, sin sus clases. */
+.ghost-tile { min-height: 56px; background: rgb(255 255 255 / .09); border-radius: var(--radius-sm); }
+.ghost-title { width: 9rem; color: transparent; background: rgb(255 255 255 / .09); border-radius: var(--radius-sm); } /* sin él, entre estanterías quedaba un hueco */
+.ghost-card { flex: 0 0 var(--card-w); padding-bottom: 50px; } /* la carátula más dos renglones de texto */
 
 /* ---- Listas ---- */
 .list { list-style: none; margin: 0 var(--gutter); padding: 0; background: var(--glass); border-radius: var(--radius); overflow: hidden; }
@@ -157,6 +181,16 @@ input:not([type=range]):focus { border-color: var(--accent); outline: none; box-
 .num { width: 28px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 .row.playing .row-text p:first-child, .row.playing .num { color: var(--accent); }
 .num svg { width: 14px; height: 14px; vertical-align: middle; }
+/* Los tres palos del logo marcan la fila que suena (eq en lib.js): se mueven al sonar; en pausa y con movimiento
+   reducido quedan quietos con las alturas del logo. Sobre la carátula pequeña van con un velo oscuro. */
+.eq { display: inline-flex; align-items: flex-end; justify-content: center; gap: 2px; height: 14px; vertical-align: middle; }
+.eq i { width: 3px; height: 14px; border-radius: 2px; background: var(--grad); transform-origin: bottom; animation: eq 420ms ease-in-out infinite alternate; }
+.eq i:nth-child(2) { background: #fff; transform: scaleY(.68); animation-duration: 560ms; animation-delay: -280ms; }
+.eq i:nth-child(3) { transform: scaleY(.4); animation-duration: 480ms; animation-delay: -120ms; }
+.row.paused .eq i { animation: none; }
+@keyframes eq { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
+.cover.small .eq { position: absolute; inset: 0; height: auto; align-items: center; background: rgb(0 0 0 / .55); }
+@media (min-width: 900px) { .tracks.covers .cover .eq { display: none; } } /* aquí el número está a la vista: los palos van en él */
 
 /* ---- Tarjetas (artistas y álbumes) ---- */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 12px; padding: 0 var(--gutter); }
@@ -176,9 +210,13 @@ input:not([type=range]):focus { border-color: var(--accent); outline: none; box-
 .cover.small > svg { width: 20px; height: 20px; }
 
 /* Cabecera de álbum, artista y playlist: --tint lo pone music-views.js con el color de la carátula */
-.hero { display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; padding: 8px var(--gutter) 20px;
+@property --tint { syntax: '<color>'; inherits: true; initial-value: #18202f; } /* registrado, como --amb: el color entra fundido al cargar la carátula */
+.hero { position: relative; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; padding: 8px var(--gutter) 20px; transition: --tint .6s; }
+/* El color no se queda en una franja: nace en el borde de arriba, detrás de la barra, y muere bajo los botones. */
+.hero::before { content: ""; position: absolute; z-index: -1; pointer-events: none; left: 0; right: 0;
+  top: calc(-72px - env(safe-area-inset-top)); height: calc(500px + env(safe-area-inset-top));
   background: linear-gradient(color-mix(in srgb, var(--tint, var(--surface-2)) 60%, transparent), transparent); }
-.hero .cover { width: min(56vw, 232px); flex: none; box-shadow: 0 16px 40px -16px rgb(0 0 0 / .8); }
+.hero .cover { width: min(56vw, 232px); flex: none; box-shadow: 0 16px 40px -16px color-mix(in srgb, var(--tint, #000) 50%, #000); }
 .hero-text { min-width: 0; }
 .hero-label { font-size: .85rem; font-weight: 600; }
 .hero h1 { font-size: 1.7rem; line-height: 1.15; letter-spacing: -.02em; overflow-wrap: anywhere; margin: 4px 0 6px; }
@@ -204,7 +242,9 @@ input:not([type=range]):focus { border-color: var(--accent); outline: none; box-
 .tracks > li.swipe::before { content: 'A la cola'; right: 100%; }
 .tracks > li.swipe::after { content: 'A playlist'; left: 100%; }
 .dur { flex: none; min-width: 38px; text-align: right; font-size: .82rem; font-variant-numeric: tabular-nums; }
-.like { color: var(--muted); }
+.like { color: var(--muted); transition: color var(--fast), opacity var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.like.pop svg { animation: pop 320ms cubic-bezier(.34, 1.56, .64, 1); } /* solo al marcar: music.js la pone en el botón tocado */
+@keyframes pop { 50% { transform: scale(1.28); } }
 .row-wrap .like[aria-pressed=true], .like[aria-pressed=true] { color: var(--accent); }
 .like[aria-pressed=true] svg { fill: currentColor; } /* relleno además de color */
 .cover.liked { color: var(--on-accent); background: var(--grad); }
@@ -233,7 +273,7 @@ li[draggable=true] { cursor: grab; }
   background: rgb(255 255 255 / .09); border-radius: var(--radius-sm); text-decoration: none; font-weight: 600; font-size: .88rem; line-height: 1.25; }
 .quick-tile .cover.small { width: 56px; height: 56px; border-radius: 0; }
 .quick-tile span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.quick-tile:active, .top-result:active, .chip:active { opacity: .6; }
+.chip:active { opacity: .6; }
 
 .toolbar { display: flex; align-items: center; gap: 8px; padding: 4px var(--gutter) 8px; overflow-x: auto; }
 .chip { flex: none; font: inherit; font-size: .9rem; font-weight: 600; min-height: 44px; padding: 0 16px; cursor: pointer;
@@ -265,10 +305,10 @@ body .chip.find, body.music .chip.find { cursor: text; font-size: 1rem; font-wei
 .menu ul { list-style: none; margin: 0; padding: 8px; }
 .menu-item { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 12px; border: 0; border-radius: 8px;
   background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.menu-item:focus-visible { background: var(--line); }
+.menu-item:focus-visible { background: var(--line); transition-duration: 0s; }
 /* El hover solo donde hay puntero: en el celular se queda pegado después de tocar. */
 @media (hover: hover) {
-  .menu-item:hover, .stat-card:hover { background: var(--line); }
+  .menu-item:hover, .stat-card:hover { background: var(--line); transition-duration: 0s; } /* el resaltado no va detrás del cursor */
   .section-title .section-link:hover { color: var(--text); }
   .hero-meta a:hover { text-decoration: underline; }
 }
@@ -300,7 +340,7 @@ body .chip.find, body.music .chip.find { cursor: text; font-size: 1rem; font-wei
 .note { margin: 0 var(--gutter); padding: 2px 0 8px; font-size: .9rem; }
 .note.first { padding-top: 20px; }
 .row.static { cursor: default; }
-.row.static:active { opacity: 1; }
+.row.static:active { background-color: transparent; }
 .row-wrap > .btn { margin-right: 12px; flex: none; }
 /* «Para descargar» abierto: lo que ya está lo dice en vez del botón */
 .row-wrap > .have { flex: none; display: flex; align-items: center; gap: 4px; margin-right: 12px; font-size: .85rem; }
@@ -325,7 +365,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 #dock > * { pointer-events: auto; }
 #toast, #player, .player-tab { margin: 0 10px; border-radius: var(--radius); background: color-mix(in srgb, var(--surface-2) 92%, transparent);
   backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--line); box-shadow: 0 10px 30px -10px rgb(0 0 0 / .7); }
-#toast { padding: 10px 6px 10px 14px; }
+#toast { padding: 10px 6px 10px 14px; animation: toast-in var(--med) var(--ease); transition: opacity 160ms, transform 160ms var(--ease); }
+#toast.out { opacity: 0; transform: translateY(8px); } /* lib.js lo esconde al terminar: [hidden] no se puede animar */
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 .toast-row { display: flex; align-items: center; gap: 10px; }
 .toast-row p { flex: 1; font-size: .9rem; }
 .toast-icon { color: var(--accent); width: 20px; height: 20px; }
@@ -387,6 +429,10 @@ body.has-player.paused:not(.music) #view { padding-bottom: calc(var(--tabs-h) + 
 #np { touch-action: none; } /* el gesto de deslizar hacia abajo es de la app, no del navegador */
 .np-bar { display: flex; align-items: center; justify-content: space-between; margin: 0 -12px; font-size: .85rem; font-weight: 600; }
 .np-cover { width: min(100%, 44dvh); margin: auto; box-shadow: 0 24px 60px -20px color-mix(in srgb, var(--amb) 50%, #000); }
+/* En pausa la carátula se encoge, y su sombra con ella (player.js pone #np.paused). Con scale y no transform: el gesto
+   lateral ya mueve la carátula con transform en línea. La espera al encoger tapa la pausa de un instante de cada cambio de canción. */
+html:not(.tv) .np-cover { transition: scale 420ms cubic-bezier(.32, .72, 0, 1); }
+html:not(.tv) #np.paused .np-cover { scale: .9; transition-delay: 120ms; }
 .np-head { display: flex; align-items: center; gap: 8px; }
 .np-text { flex: 1; min-width: 0; }
 .np-text p:first-child { font-size: 1.35rem; font-weight: 700; overflow-wrap: anywhere; }
@@ -394,6 +440,15 @@ body.has-player.paused:not(.music) #view { padding-bottom: calc(var(--tabs-h) + 
 .np-controls { display: flex; align-items: center; justify-content: space-between; }
 .np-controls .icon-btn svg { width: 28px; height: 28px; }
 .np-controls .play-big { width: 68px; min-height: 68px; background: var(--text); color: var(--bg); }
+/* El audio viene en camino (player.js pone body.buffering): un aro gira en el botón de reproducir. La espera de
+   300 ms evita que parpadee en los cambios rápidos. */
+#playpause, #np-play { position: relative; }
+:is(#playpause, #np-play)::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--text);
+  opacity: 0; pointer-events: none; transition: opacity var(--fast); }
+#np-play::after { inset: -6px; }
+body.buffering :is(#playpause, #np-play)::after { opacity: 1; transition-delay: 300ms; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes pulse { from { opacity: .2; } }
 .toggle { position: relative; color: var(--muted); }
 .toggle[aria-pressed=true] { color: var(--accent); }
 .toggle[aria-pressed=true]::after { content: ""; position: absolute; bottom: 2px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; } /* no depender solo del color */
@@ -404,8 +459,12 @@ body.has-player.paused:not(.music) #view { padding-bottom: calc(var(--tabs-h) + 
   backdrop-filter: saturate(160%) blur(20px); -webkit-backdrop-filter: saturate(160%) blur(20px); }
 .tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   font-size: .7rem; font-weight: 600; color: var(--muted); text-decoration: none; transition: color var(--fast); }
-.tabs a svg { width: 24px; height: 24px; }
+.tabs a svg { width: 24px; height: 24px; transition: transform 200ms var(--ease); }
+.tabs a:active svg { transform: scale(.9); transition-duration: 0s; }
 .tabs a[aria-current] { color: var(--accent); }
+/* La pestaña activa no se distingue solo por el color: trazo más grueso y la casa rellena. */
+.tabs a[aria-current] svg { stroke-width: 2.6; }
+.tabs a[aria-current][data-m=inicio] svg { fill: currentColor; }
 
 /* ---- Escritorio: Música con barra lateral y reproductor a todo el ancho ---- */
 .side { display: none; }
@@ -450,9 +509,17 @@ body.has-player.paused:not(.music) #view { padding-bottom: calc(var(--tabs-h) + 
 .sheet h2 { font-size: 1.15rem; }
 .sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
 
+/* Titulares en Archivo condensada; filas, subtítulos y botones siguen en la fuente del sistema. Va aquí, después de
+   las reglas de cada titular, para que el peso gane. */
+#title, .hero h1, .section-title, .np-text p:first-child, .wordmark, .lyr-lines :is(p, button):not(.lyr-note) { font-family: var(--display); font-stretch: 75%; font-weight: 800; letter-spacing: -.01em; }
+.section-title :is(span, .section-link) { font-family: var(--sys); font-stretch: normal; }
+#queue .section-title { font-family: var(--sys); font-stretch: normal; font-weight: 700; } /* rótulo pequeño de la cola, igual a .queue-sep */
+
 /* Con movimiento reducido no se mueve nada, pero los fundidos de color y opacidad siguen: ayudan a ver qué cambió. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-property: opacity, color, background-color !important; }
+  /* El aro de «cargando» no gira: queda entero y late con la opacidad, que sí se permite. */
+  body.buffering :is(#playpause, #np-play)::after { border-color: var(--text); animation: pulse 1s ease-in-out 300ms infinite alternate !important; }
 }
 
 /* ---- Administración ---- */
@@ -583,6 +650,8 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
   /* Las hojas y la pantalla completa suben desde abajo al abrir, en vez de aparecer de golpe. */
   #queue[open], #np[open] { animation: rise var(--med) var(--ease); }
   #queue.full { height: 100dvh; border-radius: 0; }
+  /* Al cerrar con la flecha, la X, el telón o Escape la hoja baja (closeSheet en lib.js) y su telón se funde. */
+  .panel.closing::backdrop { opacity: 0; transition: opacity 180ms; }
   #queue .panel-head { position: relative; padding-top: 20px; touch-action: none; }
   #queue.full .panel-head { padding-top: calc(env(safe-area-inset-top) + 20px); }
   .sheet-grip { display: block; position: absolute; top: 8px; left: 50%; translate: -50% 0; width: 36px; height: 4px; border-radius: 999px; background: var(--line); }
@@ -603,7 +672,8 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .lyr-lines p, .lyr-lines button { display: block; width: 100%; margin: 0; padding: 0 0 14px; border: 0; background: none; text-align: left;
   font: inherit; font-size: 1.45rem; font-weight: 800; line-height: 1.25; letter-spacing: -.01em; color: #fff; overflow-wrap: anywhere; }
 .lyr-lines.synced :is(p, button) { color: rgb(0 0 0 / .82); transition: color .25s; }
-.lyr-lines.synced .sung { color: #fff; }
+.lyr-lines.synced .sung { color: rgb(255 255 255 / .55); } /* lo ya cantado se apaga: el verso que suena manda */
+.lyr-lines.synced .now { color: #fff; }
 .lyr-lines .lyr-note { font-size: .9rem; font-weight: 500; color: rgb(255 255 255 / .8); }
 #np-lyrics-body { height: 320px; overflow: hidden; padding: 12px 18px 0; mask-image: linear-gradient(transparent, #000 12%, #000 80%, transparent); }
 #lyrics { border: 0; margin: 0; padding: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; color: #fff; background: var(--lyr); }
@@ -709,7 +779,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
   body.music .list.lib .row { min-height: 80px; }
   body.music .list.lib .row .cover.small { width: 64px; height: 64px; }
   body.music .list.lib .row .cover.small > svg { width: 28px; height: 28px; }
-  body.flat .row-text p:first-child { font-weight: 400; line-height: 22px; }
+  body.flat .row-text p:first-child { font-weight: 500; line-height: 22px; }
   body.flat .row-text .muted { font-size: .8125rem; line-height: 18px; }
   body.music .tracks .dur { display: none; } /* la duración se ve en el reproductor */
   body.flat .row-wrap .icon-btn { margin-right: 0; }
@@ -721,7 +791,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
   body.music .hero-text { align-self: stretch; text-align: left; }
   body.music .hero-label { display: none; }
   body.music .hero h1 { font-size: 1.5rem; margin: 0 0 8px; }
-  body.music .hero-meta { font-size: .8125rem; color: var(--muted); }
+  body.music .hero-meta { font-size: .8125rem; }
   body.music .actions { gap: 4px; padding: 0 12px 8px; min-height: 56px; }
   body.music .actions > [data-act=shuffle] { order: 2; margin-left: auto; }
   body.music .actions > .play-big { order: 3; width: 48px; min-height: 48px; margin: 0 4px 0 8px; }
@@ -735,7 +805,8 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
   #now-sub { font-size: .8125rem; line-height: 18px; }
   #player .icon-btn { width: 40px; min-height: 40px; }
   #player .icon-btn svg { width: 24px; height: 24px; }
-  .player-seek { left: 8px; right: 8px; bottom: -11px; } /* el control mide 24 para el dedo: su línea queda a 1 del borde */
+  .player-seek { left: 8px; right: 8px; bottom: -11px; } /* el control mide 24: su línea queda a 1 del borde */
+  #seek { pointer-events: none; } /* aquí es solo la línea de avance: montado sobre el borde, un toque bajo adelantaba la canción. Se arrastra en pantalla completa */
   #player .seek::-webkit-slider-runnable-track { height: 2px; }
   #player .seek::-moz-range-track { height: 2px; }
   #player .seek::-webkit-slider-thumb { margin-top: -6px; }
@@ -767,6 +838,12 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
   #np-seek::-moz-range-track { height: 4px; }
   #np-seek::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; opacity: 1; background: var(--text); }
   #np-seek::-moz-range-thumb { width: 12px; height: 12px; opacity: 1; background: var(--text); }
+  /* 44 de alto para el pulgar (el margen negativo deja la maqueta igual); al arrastrar la bola crece y el tiempo se resalta (.dragging, player.js). */
+  #np-seek { height: 44px; margin-block: -10px; }
+  #np-seek::-webkit-slider-thumb { transition: transform var(--fast) var(--ease); }
+  #np-seek.dragging::-webkit-slider-thumb { transform: scale(1.5); }
+  #np-seek.dragging::-moz-range-thumb { transform: scale(1.5); }
+  #np-seek.dragging + .np-times #np-cur { color: var(--text); font-weight: 700; }
   .np-times { font-size: .75rem; margin-top: -2px; }
   .np-controls { margin: 0 -8px; }
   .np-controls .icon-btn { width: 48px; min-height: 48px; }
@@ -813,6 +890,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .tv :is(.btn, .icon-btn, .chip, .tabs a, .avatar, #player):focus, .tv #player:has(:focus) { outline: 3px solid #fff; outline-offset: 2px; border-radius: 999px; }
 .tv #player:has(:focus) { border-radius: 8px; }
 .tv .player-open:focus { outline: none; }
+.tv :is(.row, .menu-item) { transition: none; } /* con el control se baja rápido: el foco entra y sale en seco */
 .tv :is(.row, .menu-item):focus { background: rgb(255 255 255 / .12); border-radius: 8px; }
 .tv .seek { height: 28px; }
 .tv .seek::-webkit-slider-runnable-track { height: 5px; }

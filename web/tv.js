@@ -51,25 +51,13 @@ if (tv) {
     e.preventDefault();
     e.stopImmediatePropagation();
   }, true);
-  // Atrás: esa tecla no le llega a la página; la app de Android retrocede en el historial y, si no hay a dónde, se
-  // cierra. Por eso cada diálogo que se abre deja una entrada (con cuántos hay abiertos): atrás lo cierra en vez de
-  // sacar de la app. Con toggle y no beforetoggle: llega después de que un menú ya navegó, y no deshace esa navegación.
+  // Atrás cierra el diálogo de encima en todas partes (lib.js); aquí queda lo propio del televisor al abrir uno.
   const modals = () => [...document.querySelectorAll('dialog:modal')];
-  const depth = () => history.state?.tvDialog ?? 0;
-  if (depth()) history.replaceState(null, ''); // recargada con un diálogo abierto: la entrada sobrevive, el diálogo no
   document.addEventListener('toggle', (e) => {
-    if (!(e.target instanceof HTMLDialogElement)) return;
-    if (e.newState === 'open') {
-      history.pushState({ tvDialog: modals().length }, '');
-      if (e.target.id === 'np') e.target.querySelector('#np-play').focus(); // lo primero a mano: pausar y reanudar
-      wake();
-    } else if (depth() > modals().length) history.back(); // se cerró con su botón: su entrada sobra
+    if (!(e.target instanceof HTMLDialogElement) || e.newState !== 'open') return;
+    if (e.target.id === 'np') e.target.querySelector('#np-play').focus(); // lo primero a mano: pausar y reanudar
+    wake();
   }, true);
-  addEventListener('popstate', () => {
-    const open = modals();
-    if (open.length < depth()) return history.back(); // entrada de un diálogo que ya no está (cerró y navegó)
-    for (const d of open.slice(depth())) d.close();
-  });
   const ZONES = '#me-btn, .topbar, #view, #player, #mtabs, #toast'; // fuera de ellas (un diálogo) todo es una sola zona
   const SEL = 'a[href], button, input, select, textarea, [tabindex]';
   const sized = (r) => r.width > 1 && r.height > 1; // deja por fuera lo que solo existe para el lector de pantalla

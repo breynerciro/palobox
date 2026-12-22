@@ -2,7 +2,7 @@
 // hacia abajo la oculta (solo en la Nube: en Música el reproductor es el centro de la sección).
 // También los de la pantalla completa; lo que cambian de la reproducción lo piden a player.js.
 import { $, sleep } from './lib.js';
-import { canGo, next, swipePrev } from './player.js';
+import { canGo, next, swipePrev, state } from './player.js';
 import { openQueue } from './player-queue.js';
 
 const bar = $('#player');
@@ -18,8 +18,11 @@ function tuck(on) {
 }
 $('#player-tuck').onclick = () => tuck(true);
 $('#player-tab').onclick = () => tuck(false);
+const settle = new WeakMap(); // nodo -> temporizador que le devuelve la transición a la hoja de estilos
 function slideTo(n, transform, opacity, ms = 0) {
   n.style.transition = ms && !reduce.matches ? `transform ${ms}ms var(--ease), opacity ${ms}ms` : 'none';
+  clearTimeout(settle.get(n));
+  if (ms) settle.set(n, setTimeout(() => (n.style.transition = ''), ms + 50)); // si no, la carátula no anima su escala de pausa
   n.style.transform = transform;
   n.style.opacity = opacity;
 }
@@ -27,8 +30,16 @@ async function swipeTo(dir, n = strip) {
   const ms = reduce.matches ? 0 : 160;
   slideTo(n, `translateX(${-dir * bar.offsetWidth}px)`, 0, ms);
   await sleep(ms);
+  const was = state().pos;
+  const old = [...n.querySelectorAll('img')];
   if (dir > 0) next();
   else swipePrev();
+  // Ya salió de la vista: que no vuelva a entrar la carátula anterior. Solo si la pista cambió ya: en el control
+  // remoto de un jam o repitiendo la única de la cola nadie pinta otra, y quedaba el marcador.
+  if (state().pos !== was) for (const img of old) img.remove();
+  enter(dir, n, ms);
+}
+function enter(dir, n, ms) {
   slideTo(n, `translateX(${dir * 48}px)`, 0);
   n.offsetWidth; // aplica la posición de entrada antes de animar
   slideTo(n, '', '', ms);
@@ -71,6 +82,14 @@ bar.addEventListener('pointercancel', dragEnd); // el navegador tomó el gesto (
 // canción (la carátula acompaña al dedo); hacia arriba abre la cola.
 const np = $('#np');
 const npArt = $('#np-cover');
+// step: los botones de siguiente y anterior también mueven la carátula (o el título de la mini) hacia donde va la cola.
+// Solo si la pista cambió ya: un reinicio, el fin de la cola o el control remoto de un jam no mueven nada.
+export function step(dir, go, e) {
+  const was = state().pos;
+  go();
+  if (state().pos === was || document.documentElement.classList.contains('tv')) return;
+  enter(dir, e.currentTarget.closest('#np') ? npArt : strip, reduce.matches ? 0 : 160);
+}
 let npDrag = null; // { id, x, y, t, mode: '' | 'x' | 'y' | 'up' }
 np.addEventListener('pointerdown', (e) => {
   if (e.isPrimary && e.pointerType !== 'mouse' && !e.target.closest('input')) npDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, mode: '' };

@@ -68,7 +68,7 @@ function showLogin() {
   reset();
   forget();
   $('#view').replaceChildren(); // lo del usuario anterior no debe verse mientras carga el siguiente
-  $('#app').hidden = true;
+  $('#app').hidden = $('#boot').hidden = true;
   $('#login').hidden = false;
   $('#u').focus();
 }
@@ -178,7 +178,7 @@ async function showInvite(token) {
   reset();
   forget();
   $('#view').replaceChildren();
-  $('#app').hidden = $('#login').hidden = true;
+  $('#app').hidden = $('#login').hidden = $('#boot').hidden = true;
   $('#invite').hidden = false;
   const form = $('#invite-form');
   const err = $('#invite-error');
@@ -252,7 +252,7 @@ export async function start() {
   }).catch(() => {});
   goOnline(); // si venía de estar sin conexión
   watch();
-  $('#login').hidden = true;
+  $('#login').hidden = $('#boot').hidden = true;
   $('#app').hidden = false;
   render();
   resumeDownloads(); // lo que quedó a medio descargar la última vez

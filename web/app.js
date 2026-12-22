@@ -5,8 +5,9 @@ import { audio, markPlaying, joinJam } from './player.js';
 import { isAdmin, userName, start } from './session.js';
 import * as offline from './offline.js';
 import { ensureLib } from './music.js';
-import { musicView, greeting, syncSearchBox } from './music-views.js';
+import { musicView, greeting, syncSearchBox, ghostShelf } from './music-views.js';
 import { adminView } from './admin.js';
+import { tv } from './tv.js';
 
 let lastHash = ''; // de dónde se entró a Administración, para volver ahí
 let lastView = ''; // vista pintada la última vez: repintarla (buscar mientras se escribe, una acción del panel) no muestra el esqueleto
@@ -51,9 +52,20 @@ $('#me-btn').onclick = () => {
 };
 $('#me').onclick = (e) => e.target === e.currentTarget && e.currentTarget.close(); // clic en el telón
 
+// Volver atrás deja donde se iba: cada entrada del historial lleva un número (history.state.i) y de la que se deja se
+// guarda el desplazamiento. Un número menor que el actual es un «atrás»; popstate no sirve de marca, porque también
+// llega al cerrar un diálogo (lib.js).
+history.scrollRestoration = 'manual';
+addEventListener('scroll', () => document.body.classList.toggle('scrolled', scrollY > 8), { passive: true }); // la barra superior solo pinta fondo cuando hay algo debajo (style.css)
+const scrolls = new Map(); // número de la entrada → scrollY al salir de ella
+let seq = history.state?.i ?? 0;
+let entry = seq; // entrada pintada
+
 let renderId = 0;
 let wasMusic; // la vista anterior era de Música (undefined antes de la primera)
 async function renderView() {
+  const from = entry;
+  if (history.state?.i !== from) scrolls.set(from, scrollY); // antes de vaciar la vista: después la página ya se encogió
   // Enlace de invitación a un jam (#/jam/CÓDIGO): se une y sigue en Música.
   const invite = location.hash.match(/^#\/jam\/([a-z0-9]{6})$/i);
   if (invite) {
@@ -61,6 +73,10 @@ async function renderView() {
     joinJam(invite[1]);
   }
   if (!isAdmin && route().tab === 'admin') history.replaceState(null, '', '#/musica');
+  if (history.state?.i == null) history.replaceState({ ...history.state, i: ++seq }, '');
+  entry = history.state.i;
+  const moved = entry !== from;
+  const top = entry < from ? scrolls.get(entry) ?? 0 : 0; // hacia adelante (y las pestañas) se abre arriba
   const { tab, path } = route();
   const id = ++renderId;
   const parts = path ? path.split('/') : [];
@@ -93,7 +109,7 @@ async function renderView() {
   $('#back-label').textContent = admin ? TABS.musica.title : 'Atrás';
   $('#back').onclick = () => {
     if (admin) location.hash = lastHash || '#/musica';
-    else if (history.length > 1) history.back();
+    else if (history.state?.i > 1) history.back(); // history.length también cuenta las entradas de los diálogos ya cerrados
     else go('musica', '');
   };
   document.title = `${music ? (section === 'inicio' ? 'Música' : $('#title').textContent) : $('#title').textContent} · PaloBox`;
@@ -108,23 +124,38 @@ async function renderView() {
   const viewKey = `${tab}/${section ?? path}`;
   view.setAttribute('aria-busy', 'true');
   // Repintar la misma vista deja la anterior hasta que llega la nueva: sin parpadeo y sin perder el desplazamiento.
-  if (lastView !== viewKey || !view.childElementCount) view.replaceChildren(skeleton());
+  // Una vista nueva vacía la anterior, pero el esqueleto espera 150 ms: si la respuesta llega antes no hay destello.
+  const fresh = lastView !== viewKey || !view.childElementCount;
+  let wait;
+  if (fresh) {
+    view.replaceChildren();
+    wait = setTimeout(() => id === renderId && view.replaceChildren(skeleton(section === 'inicio' ? 'inicio' : detail ? 'detalle' : 'lista')), 150);
+  }
   lastView = viewKey;
   try {
     const node = admin ? await adminView(path) : await musicView(path);
     if (id !== renderId) return; // el usuario ya navegó a otra parte
+    clearTimeout(wait);
     view.replaceChildren(node);
+    if (moved) scrollTo(0, top);
+    // Solo opacidad: Buscar son cientos de tarjetas y moverlas compondría una capa enorme.
+    if (fresh && !tv) view.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
   } catch (e) {
-    if (id === renderId) view.replaceChildren(empty('alert', 'No se pudo cargar', e.message));
+    if (id === renderId) { clearTimeout(wait); view.replaceChildren(empty('alert', 'No se pudo cargar', e.message, el('button', { className: 'btn secondary', textContent: 'Reintentar', onclick: () => render() }))); }
   } finally {
     if (id === renderId) view.removeAttribute('aria-busy');
   }
   markPlaying();
 }
 
-function skeleton() {
-  return el('ul', { className: 'list' }, Array.from({ length: 6 }, () => el('li', {}, el('div', { className: 'row' },
+// skeleton: la forma de lo que llega, para que el contenido no salte: Inicio son mosaicos y estanterías, un álbum
+// una carátula con su lista, y lo demás filas. Sin las clases de las tarjetas de verdad (.card, .quick-tile).
+function skeleton(kind) {
+  const rows = el('ul', { className: 'list' }, Array.from({ length: 6 }, () => el('li', {}, el('div', { className: 'row' },
     el('span', { className: 'type skeleton' }), el('div', { className: 'row-text' })))));
+  if (kind === 'inicio') return el('div', {}, el('div', { className: 'quick' }, Array.from({ length: 6 }, () => el('div', { className: 'ghost-tile' }))), ghostShelf(), ghostShelf());
+  if (kind === 'detalle') return el('div', {}, el('div', { className: 'hero' }, el('span', { className: 'cover', style: '--tc: var(--surface-2)' })), rows);
+  return rows;
 }
 
 // La app instalada en el celular no se recarga sola: al volver a primer plano, si el servidor

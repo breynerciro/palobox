@@ -6,11 +6,13 @@
 <meta name="theme-color" content="#090D16">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PaloBox">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
+<link rel="preload" href="/app/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <!-- Los módulos se piden todos de una: sin esto cada import se descubre al llegar el anterior y, con
      latencia alta, abrir la app costaba varias idas y vueltas en fila. Si falta alguno solo se pide más tarde. -->
 <link rel="modulepreload" href="lib.js">
@@ -75,6 +77,11 @@
     <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/></symbol>
   </defs>
 </svg>
+
+<!-- Arranque: el logo mientras responde la sesión, en vez de una pantalla vacía (session.js lo oculta). -->
+<div id="boot" class="login" aria-hidden="true">
+  <div><img class="logo" src="icon.svg" alt=""><p class="wordmark">Palo<span>Box</span></p></div>
+</div>
 
 <main id="login" class="login" hidden>
   <div class="login-card">

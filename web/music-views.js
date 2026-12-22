@@ -49,6 +49,9 @@ const gone = (what) => empty('alert', what, 'Puede que se haya movido o borrado 
 
 // Inicio
 
+// ghostShelf: una estantería vacía con la forma de las de verdad, para el esqueleto de Inicio y las filas que llegan tarde.
+export const ghostShelf = () => frag(el('h2', { className: 'section-title ghost-title', textContent: '\u00a0' }), el('div', { className: 'shelf-wrap' },
+  el('div', { className: 'shelf' }, Array.from({ length: 4 }, () => el('div', { className: 'ghost-card' }, el('span', { className: 'cover', style: '--tc: var(--surface-2)' }))))));
 const shelf = (text, cards) => cards.length > 0 && frag(heading(text), scroller(el('div', { className: 'shelf' }, cards)));
 
 // scroller pone flechas ‹ › a los lados de una fila horizontal, para el mouse (sin barra de desplazamiento no hay cómo arrastrarla).
@@ -156,6 +159,7 @@ function shelves(d, extra) {
       addedFresh.map((x) => (x.albumPath !== undefined ? songCard(x, list, true) : albumCard(x, lead(x.artist))))))));
   }
   const late = el('div', { style: 'display: contents' }); // sin caja propia: sus filas se acomodan como las demás
+  if (extra) late.append(ghostShelf(), ghostShelf()); // les guarda el sitio: al llegar no empujan lo de abajo
   out.push(late);
   extra?.then(({ random, artist, made }) => {
     // Hechos para ti: un mix por género que más oyes, uno de lo que no has oído y el resumen del año.
@@ -353,12 +357,12 @@ async function resultsView(q) {
   if (top) {
     out.push(el('div', { className: 'search-top' },
       el('section', {}, heading('Resultado principal'), top),
-      tracks.length > 0 && el('section', {}, heading('Canciones'), trackList(tracks.slice(0, 5), { covers: true, sub: (t) => joinText(t.artist, t.album) }))));
+      tracks.length > 0 && el('section', {}, heading('Canciones'), trackList(tracks.slice(0, 5), { covers: true, sub: (t) => joinText(t.artist, t.album), solo: true }))));
   } else out.push(note('Aún no está en PaloBox. Si no aparece abajo para descargar, pega aquí su enlace.', 'first'));
   out.push(shelf('Artistas', artists.map((a) => card(item.artist(a)))),
     shelf('Álbumes', albums.filter((a) => a.tracks > 1).map((a) => albumCard(a, joinText(a.artist, a.year)))), // los de una canción ya salen como canción
     shelf('Playlists', playlists.map((p) => card(item.playlist(p)))));
-  if (tracks.length > 5) out.push(heading('Más canciones'), trackList(tracks.slice(5), { covers: true, sub: (t) => joinText(t.artist, t.album) }));
+  if (tracks.length > 5) out.push(heading('Más canciones'), trackList(tracks.slice(5), { covers: true, sub: (t) => joinText(t.artist, t.album), solo: true }));
   if (!offline.active && q.length >= 3) {
     out.push(webResults(q, signal, [...tracks.map((t) => [t.artist, t.title]), ...albums.map((a) => [a.artist, a.name])], playlists.map((p) => p.name)));
   }

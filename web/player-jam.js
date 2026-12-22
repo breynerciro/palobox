@@ -1,5 +1,5 @@
 // Panel de dispositivos y jam: en cuál de mis dispositivos suena y escuchar lo mismo con otras personas.
-import { $, el, icon, joinText, toast, plural, ask } from './lib.js';
+import { $, el, icon, joinText, toast, plural, ask, closeSheet } from './lib.js';
 import * as jam from './jam.js';
 import { audio, state, startRoom } from './player.js';
 
@@ -91,5 +91,5 @@ export function paintJam() {
   out.push(card);
   $('#jam-body').replaceChildren(...out);
 }
-$('#jam-close').onclick = () => $('#jam').close();
-$('#jam').onclick = (e) => e.target === e.currentTarget && e.currentTarget.close(); // clic en el telón
+$('#jam-close').onclick = () => closeSheet($('#jam'));
+$('#jam').onclick = (e) => e.target === e.currentTarget && closeSheet(e.currentTarget); // clic en el telón
