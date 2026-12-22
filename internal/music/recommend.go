@@ -262,12 +262,60 @@ func (l *Library) listenerOf(users []string) listener {
 // Suggest devuelve hasta n pistas para seguir después de seeds (rutas; lo último que se puso a mano), sin las de
 // have (lo que ya está en la cola), pensadas para users (nombres). Sin semillas salen por el gusto de users, y si
 // tampoco tienen historial, lo que más se oye en PaloBox.
-func (l *Library) Suggest(n int, seeds []string, have map[string]bool, users []string) ([]Track, error) {
+// Van a sonar después de after (rutas, la más reciente al final): salen ordenadas para no repetir artista seguido.
+func (l *Library) Suggest(n int, seeds, after []string, have map[string]bool, users []string) ([]Track, error) {
 	s, err := l.snap()
 	if err != nil {
 		return nil, err
 	}
-	return s.suggest(n, seeds, have, l.tastes(), l.listenerOf(users)), nil
+	out := s.suggest(n, seeds, have, l.tastes(), l.listenerOf(users))
+	recent := make([]string, len(after))
+	for i, p := range after {
+		recent[i], _, _ = strings.Cut(p, "/")
+	}
+	spread(out, recent)
+	return out, nil
+}
+
+// artistGap es cuántas pistas de otros artistas van entre dos del mismo.
+const artistGap = 3
+
+// spread reordena ts para que un artista no vuelva antes de artistGap pistas, contando las de recent (carpetas de
+// artista de lo que suena justo antes). Mueve lo menos posible el orden por puntaje; si los artistas no alcanzan,
+// acorta la distancia en vez de dejar pistas por fuera.
+func spread(ts []Track, recent []string) {
+	at := func(k int) string { // artista del puesto k; los negativos son lo que suena antes
+		if k >= 0 {
+			return ts[k].ArtistPath
+		}
+		if k += len(recent); k >= 0 {
+			return recent[k]
+		}
+		return "\x00"
+	}
+	move := func(from, to int) { // from >= to
+		t := ts[from]
+		copy(ts[to+1:from+1], ts[to:from])
+		ts[to] = t
+	}
+next:
+	for i := range ts {
+		for gap := artistGap; gap > 0; gap-- {
+			for k := i; k < len(ts); k++ {
+				if a := ts[k].ArtistPath; !slices.ContainsFunc([]int{1, 2, 3}[:gap], func(g int) bool { return at(i-g) == a }) {
+					move(k, i)
+					continue next
+				}
+			}
+		}
+		// Solo quedan pistas del artista que acaba de salir: esta se devuelve al hueco más cercano donde no toque otra suya.
+		for p := i - 1; p >= 0; p-- {
+			if a := ts[i].ArtistPath; at(p) != a && at(p-1) != a {
+				move(i, p)
+				break
+			}
+		}
+	}
 }
 
 func (s *snapshot) suggest(n int, seeds []string, have map[string]bool, ta *taste, who listener) []Track {

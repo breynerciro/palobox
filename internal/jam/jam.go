@@ -33,8 +33,8 @@ const (
 
 type Hub struct {
 	Lookup func(paths []string) ([]music.Track, error) // pistas del índice, en el orden pedido
-	// More da sugerencias cuando se acaba la cola: parecidas a seeds, sin las de have, para users (music.Suggest).
-	More func(n int, seeds []string, have map[string]bool, users []string) ([]music.Track, error)
+	// More da sugerencias cuando se acaba la cola: parecidas a seeds, para sonar después de after, sin las de have, para users (music.Suggest).
+	More func(n int, seeds, after []string, have map[string]bool, users []string) ([]music.Track, error)
 	// Audio abre una pista desde el segundo at para el flujo continuo (stream.go) y dice sus bytes por segundo.
 	Audio func(path string, dur, at float64) (io.ReadCloser, float64, error)
 	Lead  time.Duration // colchón del flujo continuo; 0 = streamLead (las pruebas lo acortan)
@@ -507,7 +507,11 @@ func (h *Hub) extend(r *jamRoom) {
 		if r.sugg == nil {
 			r.sugg = map[string]bool{}
 		}
-		more, _ := h.More(20, seeds, have, users)
+		var after []string // el final de la cola: las sugerencias no repiten esos artistas enseguida
+		for _, t := range r.queue[max(0, len(r.queue)-3):] {
+			after = append(after, t.Path)
+		}
+		more, _ := h.More(20, seeds, after, have, users)
 		for _, t := range more {
 			if !have[t.Path] && len(r.queue) < maxQueue {
 				have[t.Path] = true

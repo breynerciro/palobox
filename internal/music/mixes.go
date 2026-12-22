@@ -81,11 +81,13 @@ func (l *Library) mixes(u httpx.User) ([]mix, error) {
 			}
 		}
 		if len(ts) >= 10 {
+			spread(ts, nil)
 			out = append(out, mix{g, ts})
 		}
 	}
 	if len(heard) > 0 {
 		if ts := s.suggest(mixTracks, nil, heard, ta, who); len(ts) >= 10 {
+			spread(ts, nil)
 			out = append(out, mix{"descubre", ts})
 		}
 	}

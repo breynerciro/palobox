@@ -11,6 +11,37 @@ import (
 	"palobox/internal/store"
 )
 
+func TestSpread(t *testing.T) {
+	// Entran como salen por puntaje (los del mismo artista juntos); recent es lo que suena antes.
+	for _, c := range []struct{ recent, in, want string }{
+		{"a", "a a b b c c d d e", ""},
+		{"", "a a b b c c d d e e", ""}, // al final solo quedan dos del mismo: una se devuelve
+		{"", "a b c d x x", "a b c x d x"},
+		{"", "b a a", "a b a"},
+		{"a", "a b a d c", ""},
+		{"a", "a a", "a a"}, // sin más artistas no se pierde nada
+		{"", "", ""},
+	} {
+		var ts []Track
+		for _, a := range strings.Fields(c.in) {
+			ts = append(ts, Track{ArtistPath: a, Path: a + "/" + strconv.Itoa(len(ts))})
+		}
+		spread(ts, strings.Fields(c.recent))
+		got, prev, seen := "", c.recent, map[string]bool{}
+		for _, tr := range ts {
+			got = strings.TrimSpace(got + " " + tr.ArtistPath)
+			if tr.ArtistPath == prev && c.want == "" {
+				t.Errorf("%q tras %q: dos seguidas de %s", c.in, c.recent, prev)
+			}
+			prev, seen[tr.Path] = tr.ArtistPath, true
+		}
+		if len(seen) != len(strings.Fields(c.in)) || (c.want != "" && got != c.want) {
+			t.Errorf("%q tras %q: salió %q", c.in, c.recent, got)
+		}
+		t.Logf("%q tras %q → %q", c.in, c.recent, got)
+	}
+}
+
 // viejo es el algoritmo anterior (género → familia → azar, con una sola semilla), para comparar.
 func viejo(s *snapshot, n int, seed string) []Track {
 	out, used, perArtist := []Track{}, map[int]bool{}, map[string]int{}
@@ -189,7 +220,7 @@ func TestEvalSugerencias(t *testing.T) {
 	l.taste.Store(full)
 	t0 = time.Now()
 	for _, se := range sessions[:min(50, len(sessions))] {
-		l.Suggest(20, se.seeds, nil, []string{name})
+		l.Suggest(20, se.seeds, nil, nil, []string{name})
 	}
 	t.Logf("una tanda para el usuario que más oye: %v", (time.Since(t0) / time.Duration(min(50, len(sessions)))).Round(100*time.Microsecond))
 	var skipped, heard int

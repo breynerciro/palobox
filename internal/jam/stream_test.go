@@ -118,7 +118,7 @@ func TestStreamNoDuration(t *testing.T) {
 // flujo en curso no reabre la pista que estaba mandando.
 func TestStreamTrimFullQueue(t *testing.T) {
 	n := 0
-	h := &Hub{More: func(k int, _ []string, _ map[string]bool, _ []string) ([]music.Track, error) {
+	h := &Hub{More: func(k int, _, _ []string, _ map[string]bool, _ []string) ([]music.Track, error) {
 		var out []music.Track
 		for range k {
 			n++
@@ -229,7 +229,7 @@ func TestStateDoesNotNotify(t *testing.T) {
 func TestViewRepeatAndAuto(t *testing.T) {
 	h := &Hub{
 		Lookup: func(p []string) ([]music.Track, error) { return []music.Track{{Path: p[0], Dur: 60}}, nil },
-		More: func(int, []string, map[string]bool, []string) ([]music.Track, error) {
+		More: func(int, []string, []string, map[string]bool, []string) ([]music.Track, error) {
 			return []music.Track{{Path: "sug.mp3", Dur: 60}}, nil
 		},
 	}

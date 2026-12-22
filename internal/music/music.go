@@ -276,7 +276,7 @@ func (l *Library) Artist(w http.ResponseWriter, r *http.Request, u httpx.User) e
 // Radio sugiere pistas parecidas a ?path= (ver Suggest); sin él, por el gusto del usuario (la fila de Inicio).
 func (l *Library) Radio(w http.ResponseWriter, r *http.Request, u httpx.User) error {
 	l.fresh()
-	ts, err := l.Suggest(40, []string{r.URL.Query().Get("path")}, nil, []string{u.Name})
+	ts, err := l.Suggest(40, []string{r.URL.Query().Get("path")}, []string{r.URL.Query().Get("path")}, nil, []string{u.Name})
 	if err != nil {
 		return err
 	}

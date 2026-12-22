@@ -269,7 +269,7 @@ func TestSuggestSigueElGenero(t *testing.T) {
 			t.Fatalf("pista %d: %s (%q)", i, tr.Path, g)
 		}
 	}
-	if out, _ := l.Suggest(40, []string{sinGenero}, nil, nil); len(out) != 40 {
+	if out, _ := l.Suggest(40, []string{sinGenero}, nil, nil, nil); len(out) != 40 {
 		t.Fatalf("sin género: %d pistas", len(out))
 	}
 }
@@ -317,7 +317,7 @@ func BenchmarkRandom(b *testing.B) {
 	seed := s.tracks[0].Path
 	b.ResetTimer()
 	for b.Loop() {
-		l.Suggest(20, []string{seed}, nil, nil)
+		l.Suggest(20, []string{seed}, nil, nil, nil)
 	}
 }
 
