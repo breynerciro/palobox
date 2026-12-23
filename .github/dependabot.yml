@@ -11,9 +11,7 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+  # compose.yml: solo cloudflared, que numera por fecha (2026.11 → 2027.1 parecería un salto mayor): sin ignore.
   - package-ecosystem: docker-compose
     directory: /
     schedule: {interval: weekly}
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]

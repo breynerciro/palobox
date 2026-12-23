@@ -4,12 +4,16 @@
 # pipefail: sin él, un fallo de `docker save` queda tapado por el resto del pipe.
 set -euo pipefail
 cd "$(dirname "$0")"
-# Solo se despliega lo que ya está en GitHub: así el server siempre corre un commit que existe allá y se puede
-# rehacer. FORZAR=1 lo salta en una emergencia (VERSION queda marcada como -dirty si hay cambios sin commit).
+# Solo se despliega lo que está en GitHub y al día: así el server corre un commit que existe allá y se puede rehacer.
+# FORZAR=1 lo salta en una emergencia. VERSION en el server dice rama@commit (y si fue forzado o quedó sin verificar).
+v="$(git rev-parse --abbrev-ref HEAD)@$(git rev-parse --short HEAD)"
 if [ -z "${FORZAR:-}" ]; then
   [ -z "$(git status --porcelain)" ] || { echo "deploy: hay cambios sin commit (FORZAR=1 para desplegar igual)" >&2; exit 1; }
   git fetch -q || { echo "deploy: no se pudo consultar GitHub (FORZAR=1 para desplegar igual)" >&2; exit 1; }
-  [ -z "$(git log --oneline '@{u}..')" ] || { echo "deploy: hay commits sin push (FORZAR=1 para desplegar igual)" >&2; exit 1; }
+  u=$(git rev-parse -q --verify '@{u}') || { echo "deploy: la rama no sigue a ninguna de GitHub (FORZAR=1 para desplegar igual)" >&2; exit 1; }
+  [ "$(git rev-parse HEAD)" = "$u" ] || { echo "deploy: la rama no está igual a GitHub: haz push o pull (FORZAR=1 para desplegar igual)" >&2; exit 1; }
+else
+  v="$v-forzado$([ -z "$(git status --porcelain)" ] || echo -sucio)"
 fi
 [ -f .env ] && . ./.env
 HOST=${1:-${DEPLOY_HOST:?Uso: ./deploy.sh usuario@servidor (o DEPLOY_HOST en .env)}}
@@ -47,11 +51,12 @@ $SSH "$HOST" "set -e; cd $DIR && mkdir -p secrets && chmod 700 secrets
   [ -e secrets/push.json ] || (umask 022; : > secrets/push.json) # vacío = la app de Android no se despierta sola
   mkdir -p $DATA/media/musica $DATA/.palobox/spotdl"
 # --wait espera al healthcheck de compose.yml; el límite evita quedarse colgado si la app se reinicia en bucle.
+$SSH "$HOST" "echo '$v sin verificar' > $DIR/VERSION" # si lo que sigue falla, ya corre lo nuevo sin pasar el chequeo
 if ! $SSH "$HOST" "cd $DIR && docker compose up -d --remove-orphans --wait --wait-timeout 180"; then
   echo "deploy: la versión nueva no arrancó. La imagen anterior NO se borró." >&2
   echo "Logs: ssh $HOST 'cd $DIR && docker compose logs --tail 50'" >&2
   exit 1
 fi
-$SSH "$HOST" "echo $(git describe --always --dirty) > $DIR/VERSION" # qué commit corre en el server
+$SSH "$HOST" "echo $v > $DIR/VERSION" # qué corre en el server
 # prune: borra la versión anterior de la imagen, que queda sin etiqueta tras cada despliegue.
 $SSH "$HOST" "docker image prune -f"
