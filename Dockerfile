@@ -5,7 +5,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -o /palobox .
 
-FROM alpine:3.22
+FROM alpine:3.25
 # vips: carátulas a partir de cover.jpg/png/webp. ffmpeg: carátulas incrustadas, etiquetas y audio.
 RUN apk add --no-cache vips-tools ffmpeg tzdata
 COPY --from=build /palobox /usr/local/bin/palobox

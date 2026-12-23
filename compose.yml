@@ -89,7 +89,7 @@ services:
   # público apunta a http://palobox:8080 (la red de compose), así clientIP toma la IP real de X-Forwarded-For.
   cloudflared:
     # Versión fija y no :latest: se sabe qué corre y se sube a propósito (cámbiala aquí y vuelve a desplegar).
-    image: cloudflare/cloudflared:2026.11.1
+    image: cloudflare/cloudflared:2026.12.2
     logging: *logs
     profiles: [tunnel]
     restart: unless-stopped
