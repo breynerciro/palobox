@@ -32,6 +32,8 @@ services:
       # Cuenta de servicio de Firebase (proyecto palobox-app): despierta la app de Android cuando le pasan la música.
       PUSH_KEY_FILE: /run/secrets/push_key
     secrets: [spotdl_token, gemini_key, push_key]
+    # default: la red que comparte con el túnel, PaloCloud y Hub. descargas: solo con spotdl.
+    networks: [default, descargas]
     # deploy.sh espera este chequeo (up --wait) antes de borrar la imagen anterior.
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/version"]
@@ -57,6 +59,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     # DNS fijo: si Tailscale cambia el DNS del servidor, el contenedor viejo deja de resolver YouTube.
     dns: [1.1.1.1, 8.8.8.8]
+    # Solo la red de descargas: el túnel, PaloCloud y Hub no lo alcanzan, y él a ellos tampoco.
+    networks: [descargas]
     # Solo la biblioteca y su propio estado: no ve la base de la app.
     volumes:
       - ${DATA_PATH:-/srv/palobox}/media/musica:/data/media/musica
@@ -119,3 +123,7 @@ secrets:
   # Token del túnel (panel de Cloudflare); se copia a mano al servidor, ver README.
   cloudflared_token:
     file: ./secrets/cloudflared.token
+
+# App ↔ spotdl. Red normal y no internal: spotdl necesita internet para bajar la música.
+networks:
+  descargas: {}
