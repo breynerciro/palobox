@@ -1,0 +1,19 @@
+# Dependabot propone por PR las versiones nuevas; nada se actualiza solo. Se revisa y se despliega con deploy.sh.
+# Saltos de versión mayor de las imágenes base se dejan por fuera: se hacen a propósito.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: docker
+    directories: ["/", "/spotdl"]
+    schedule: {interval: weekly}
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: {interval: weekly}
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

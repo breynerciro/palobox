@@ -4,6 +4,13 @@
 # pipefail: sin él, un fallo de `docker save` queda tapado por el resto del pipe.
 set -euo pipefail
 cd "$(dirname "$0")"
+# Solo se despliega lo que ya está en GitHub: así el server siempre corre un commit que existe allá y se puede
+# rehacer. FORZAR=1 lo salta en una emergencia (VERSION queda marcada como -dirty si hay cambios sin commit).
+if [ -z "${FORZAR:-}" ]; then
+  [ -z "$(git status --porcelain)" ] || { echo "deploy: hay cambios sin commit (FORZAR=1 para desplegar igual)" >&2; exit 1; }
+  git fetch -q || { echo "deploy: no se pudo consultar GitHub (FORZAR=1 para desplegar igual)" >&2; exit 1; }
+  [ -z "$(git log --oneline '@{u}..')" ] || { echo "deploy: hay commits sin push (FORZAR=1 para desplegar igual)" >&2; exit 1; }
+fi
 [ -f .env ] && . ./.env
 HOST=${1:-${DEPLOY_HOST:?Uso: ./deploy.sh usuario@servidor (o DEPLOY_HOST en .env)}}
 DIR=/srv/apps/palobox
@@ -11,8 +18,9 @@ DATA=${DATA_PATH:-/srv/palobox}
 # Una sola conexión SSH para todo: la contraseña se pide una vez.
 SSH="ssh -o ControlMaster=auto -o ControlPath=/tmp/palobox-deploy-%C -o ControlPersist=60"
 
-docker build -t palobox .
-docker build -t palobox-spotdl spotdl
+# --pull: trae la última versión de la imagen base (parches de seguridad); los tests y el healthcheck frenan una rotura.
+docker build --pull -t palobox .
+docker build --pull -t palobox-spotdl spotdl
 # Solo se envían las imágenes que cambiaron. El ID cambia en cada build aunque el contenido sea igual
 # (lleva la fecha de creación), así que se comparan configuración y capas. Sin gzip: las capas ya van
 # comprimidas (medido: 1:1) y por el Wi-Fi del servidor cada byte cuenta.
@@ -29,7 +37,8 @@ else
 fi
 $SSH "$HOST" "mkdir -p $DIR && cat > $DIR/compose.yml" < compose.yml
 # compose lee ADMIN, DATA_PATH y TZ del .env que tenga al lado.
-if [ -f .env ]; then $SSH "$HOST" "cat > $DIR/.env" < .env; fi
+# 600: lleva secretos. umask para cuando se crea, chmod para el que ya estaba.
+if [ -f .env ]; then $SSH "$HOST" "umask 077 && cat > $DIR/.env && chmod 600 $DIR/.env" < .env; fi
 # Token app↔spotDL: se genera una sola vez en el servidor y nunca sale de ahí.
 # También las carpetas que monta spotDL: si faltan, Docker las crearía como root.
 $SSH "$HOST" "set -e; cd $DIR && mkdir -p secrets && chmod 700 secrets
@@ -43,5 +52,6 @@ if ! $SSH "$HOST" "cd $DIR && docker compose up -d --remove-orphans --wait --wai
   echo "Logs: ssh $HOST 'cd $DIR && docker compose logs --tail 50'" >&2
   exit 1
 fi
+$SSH "$HOST" "echo $(git describe --always --dirty) > $DIR/VERSION" # qué commit corre en el server
 # prune: borra la versión anterior de la imagen, que queda sin etiqueta tras cada despliegue.
 $SSH "$HOST" "docker image prune -f"
