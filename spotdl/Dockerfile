@@ -1,7 +1,7 @@
 # Servicio de descargas de música para PaloBox: enlaces de Spotify (spotDL) y de YouTube (yt-dlp).
 # Imagen propia (no la oficial): solo expone la API que consume la app por la red
 # de compose, sin publicar el puerto ni guardar credenciales de Spotify.
-FROM python:3.12-alpine
+FROM python:3.15-alpine
 
 # ffmpeg convierte y etiqueta el audio (incluye ffprobe y el codificador MP3).
 # tini reparte señales y recoge los procesos hijos (spotDL lanza ffmpeg e yt-dlp).
