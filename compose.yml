@@ -92,9 +92,17 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     # http2 (TCP) y no quic: por UDP el túnel se caía a diario («failed to dial to edge with quic: timeout», 55 reconexiones en 6 días).
-    command: tunnel --no-autoupdate --protocol http2 run --token-file /run/secrets/cloudflared_token
+    # Métricas solo en el loopback del contenedor (por defecto escucha en todas sus interfaces): de ahí lee el chequeo.
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 --protocol http2 run --token-file /run/secrets/cloudflared_token
     secrets: [cloudflared_token]
     depends_on: [palobox]
+    # ready responde bien cuando el túnel tiene al menos una conexión con Cloudflare; si no, queda unhealthy.
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
 # Un secreto por módulo, compartido solo entre la app y ese módulo. Lo crea deploy.sh en el
 # servidor (secrets/ es 700; el archivo 644 para que lo lea el usuario 1000 del contenedor).
