@@ -1,0 +1,11 @@
+android.keystore
+keystore.pass
+*.apk
+*.aab
+*.idsig
+build/
+app/build/
+.gradle/
+local.properties
+app-version
+app/google-services.json

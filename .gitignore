@@ -1,0 +1,7 @@
+# Secretos: los tokens viven solo en el servidor.
+secrets/
+*.key
+.env
+.claude/
+**/__pycache__/
+/palobox

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 280" width="280" height="280">
+  <defs>
+    <linearGradient id="pb-accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F5A0" />
+      <stop offset="100%" stop-color="#00F2FE" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="24" y="24" width="232" height="232" rx="56" fill="#090D16" />
+
+  
+  <path d="M80,16 H200 A64,64 0 0 1 264,80 V200 A64,64 0 0 1 200,264 H80 A64,64 0 0 1 16,200 V80 A64,64 0 0 1 80,16 Z
+           M80,34 A46,46 0 0 0 34,80 V200 A46,46 0 0 0 80,246 H200 A46,46 0 0 0 246,200 V80 A46,46 0 0 0 200,34 H80 Z" fill="url(#pb-accent)" fill-rule="evenodd" />
+
+  
+  <rect x="84" y="78" width="26" height="124" rx="13" fill="url(#pb-accent)" />
+  <rect x="127" y="78" width="26" height="84" rx="13" fill="#FFFFFF" />
+  <rect x="170" y="96" width="26" height="48" rx="13" fill="url(#pb-accent)" />
+</svg>

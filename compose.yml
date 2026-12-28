@@ -1,0 +1,90 @@
+# Dos formas de usarlo: `docker compose up -d --build` con el código al lado, o ./deploy.sh,
+# que compila en el PC de desarrollo y solo envía las imágenes (el servidor no guarda código).
+# ADMIN, DATA_PATH y TZ salen de .env (ver .env.example).
+# Tope de logs: sin esto json-file crece sin límite.
+x-logs: &logs
+  driver: json-file
+  options: {max-size: 10m, max-file: "3"}
+
+services:
+  palobox:
+    image: palobox
+    logging: *logs
+    build: .
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:8080"] # solo para tailscale serve; el túnel de Cloudflare entra por la red de compose, no por aquí
+    volumes: ["${DATA_PATH:-/srv/palobox}:/data"]
+    # Si alguien lograra ejecutar algo dentro: sin capacidades del kernel, sin subir de privilegios y sin poder
+    # escribir fuera de /data y /tmp (vips y ffmpeg dejan ahí sus temporales). e2e.sh corre la copia de prueba igual.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      ADMIN: ${ADMIN:-admin} # usuario que ve el panel de administrador
+      TZ: ${TZ:-America/Bogota}
+      MUSIC_MAX: ${MUSIC_MAX:-15000} # tope de canciones: al llegar, solo el administrador descarga más (0 = sin tope)
+      # Servicio externo opcional que trae música a la biblioteca; sin dirección o sin token, la sección queda oculta.
+      IMPORTS_URL: ${IMPORTS_URL:-}
+      IMPORTS_TOKEN_FILE: /run/secrets/imports_token
+      IMPORTS_COVER_HOSTS: ${IMPORTS_COVER_HOSTS:-} # de dónde se pueden bajar carátulas, separados por comas
+      # Gemini clasifica el género de los artistas nuevos y arma playlists por descripción; sin la llave, ambas cosas se apagan.
+      GEMINI_KEY_FILE: /run/secrets/gemini_key
+      GEMINI_PER_DAY: ${GEMINI_PER_DAY:-300} # solicitudes al día entre todas las cuentas
+      # Cuenta de servicio de Firebase (proyecto palobox-app): despierta la app de Android cuando le pasan la música.
+      PUSH_KEY_FILE: /run/secrets/push_key
+    secrets: [imports_token, gemini_key, push_key]
+    # default: la red que comparte con el túnel. importar: solo con el servicio de importar, si hay uno.
+    networks: [default, importar]
+    # deploy.sh espera este chequeo (up --wait) antes de borrar la imagen anterior.
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/version"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+  # Acceso público por Cloudflare Tunnel: sale hacia Cloudflare, sin abrir puertos (sirve con CGNAT).
+  # Opcional: se enciende con COMPOSE_PROFILES=tunnel en .env. En el panel de Cloudflare, el hostname
+  # público apunta a http://palobox:8080 (la red de compose), así clientIP toma la IP real de X-Forwarded-For.
+  cloudflared:
+    # Versión fija y no :latest: se sabe qué corre y se sube a propósito (cámbiala aquí y vuelve a desplegar).
+    image: cloudflare/cloudflared:2026.12.2
+    logging: *logs
+    profiles: [tunnel]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # http2 (TCP) y no quic: por UDP el túnel se caía a diario («failed to dial to edge with quic: timeout», 55 reconexiones en 6 días).
+    # Métricas solo en el loopback del contenedor (por defecto escucha en todas sus interfaces): de ahí lee el chequeo.
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 --protocol http2 run --token-file /run/secrets/cloudflared_token
+    secrets: [cloudflared_token]
+    depends_on: [palobox]
+    # ready responde bien cuando el túnel tiene al menos una conexión con Cloudflare; si no, queda unhealthy.
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+# Un secreto por módulo, compartido solo entre la app y ese módulo. Lo crea deploy.sh en el
+# servidor (secrets/ es 700; el archivo 644 para que lo lea el usuario 1000 del contenedor).
+secrets:
+  imports_token:
+    file: ./secrets/imports.token
+  # Llave de la API de Gemini (aistudio.google.com); se copia a mano al servidor. Si no existe, deploy.sh deja el archivo vacío.
+  gemini_key:
+    file: ./secrets/gemini.key
+  # JSON de la cuenta de servicio de Firebase (consola → Configuración del proyecto → Cuentas de servicio); se copia a
+  # mano al servidor. Vacío: la app de Android no se despierta sola.
+  push_key:
+    file: ./secrets/push.json
+  # Token del túnel (panel de Cloudflare); se copia a mano al servidor, ver README.
+  cloudflared_token:
+    file: ./secrets/cloudflared.token
+
+# App ↔ servicio de importar, que se despliega aparte y entra a esta red por su nombre. Así el túnel no lo alcanza.
+networks:
+  importar:
+    name: palobox_importar

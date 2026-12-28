@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090D16">
+<link rel="icon" href="/icon.svg">
+<link rel="preload" href="/app/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<title>Descarga PaloBox</title>
+<style>
+  @font-face { font-family: Archivo; src: url(/app/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+  :root {
+    color-scheme: dark;
+    --noche: #090D16; --capa: #121A2B; --borde: #263145; --tinta: #F8FAFC; --niebla: #94A3B8;
+    --menta: #00F5A0; --cian: #00F2FE; --ola: linear-gradient(135deg, var(--menta), var(--cian));
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--noche); color: var(--tinta); font: 400 17px/1.5 Archivo, system-ui, sans-serif; overflow-x: hidden; }
+  main { max-width: 620px; margin: 0 auto; padding: 0 20px 24px; }
+  a { color: inherit; }
+  :focus-visible { outline: 3px solid var(--cian); outline-offset: 3px; }
+
+  /* Todo cabe en la pantalla del celular sin deslizar: los tamaños siguen al alto de la pantalla (svh) además del ancho. */
+  .marca { display: flex; align-items: center; gap: 10px; padding: 16px 0 0; font-weight: 700; font-size: 17px; text-decoration: none; }
+  .marca img { width: 28px; height: 28px; }
+  /* Encabezado: el titular y, a su lado, el ecualizador del logo. Es lo único que se mueve: sube una vez al cargar. */
+  .hero { display: grid; grid-template-columns: 1fr auto; align-items: end; column-gap: 12px; padding: clamp(14px, 3svh, 32px) 0 clamp(14px, 2.6svh, 28px); }
+  h1, .eq { grid-row: 1; font-size: min(13vw, 6.2svh, 96px); }
+  h1 { grid-column: 1; margin: 0; font-weight: 900; font-stretch: 62%; line-height: .88; letter-spacing: -.01em; }
+  .eq { grid-column: 2; display: flex; align-items: flex-end; gap: .14em; padding-bottom: .1em; }
+  .eq i { display: block; width: .4em; border-radius: .2em; background: var(--ola); transform-origin: bottom; animation: sube .9s cubic-bezier(.2, .9, .25, 1.15) both; }
+  .eq i:nth-child(1) { height: 2.5em; }
+  .eq i:nth-child(2) { height: 1.7em; animation-delay: .12s; background: var(--tinta); }
+  .eq i:nth-child(3) { height: 1.05em; animation-delay: .24s; }
+  @keyframes sube { from { transform: scaleY(.08); } }
+  @media (prefers-reduced-motion: reduce) { .eq i { animation: none; } }
+  .hero p { grid-column: 1 / -1; margin: 10px 0 0; color: var(--niebla); font-size: 17px; }
+
+  /* Un botón por dispositivo. El del equipo que abre la página va primero y con el degradado del logo. */
+  .equipos { display: grid; align-content: start; gap: clamp(8px, 1.4svh, 12px); margin: 0; padding: 0; list-style: none; }
+  .equipo { display: flex; align-items: center; gap: 14px; min-height: clamp(60px, 9.4svh, 84px); padding: 8px 18px; border-radius: 20px;
+    background: var(--capa); border: 1px solid var(--borde); text-decoration: none; transition: border-color .15s; }
+  .equipo:hover { border-color: var(--niebla); }
+  .equipo svg { flex: none; width: 28px; height: 28px; }
+  .equipo b { display: block; font-weight: 800; font-stretch: 75%; font-size: 24px; line-height: 1.05; }
+  .equipo span { display: block; color: var(--niebla); font-size: 14px; }
+  .equipo.tuyo { background: var(--ola); border: 0; color: var(--noche); }
+  .equipo.tuyo span { color: #0b2a33; }
+  .equipo .codigo { display: inline-block; margin-left: 4px; padding: 0 10px; border-radius: 8px; background: var(--noche); color: var(--menta);
+    font-weight: 800; font-stretch: 100%; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+  .equipo.tuyo .codigo { color: var(--menta); }
+
+  .equipos .ayudame { display: block; margin: 6px 0 0 18px; color: var(--niebla); font-size: 15px; }
+
+  /* Ayuda de cada equipo: una hoja que se abre sobre la página (con :target, sin JavaScript, para el televisor). */
+  .ayuda { display: none; position: fixed; inset: 0; z-index: 2; align-items: flex-end; justify-content: center;
+    background: rgb(9 13 22 / .78); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  .ayuda:target { display: flex; }
+  .hoja { width: 100%; max-width: 520px; padding: 26px 24px 28px; border-radius: 26px 26px 0 0; background: var(--capa); border: 1px solid var(--borde); }
+  .hoja h2 { margin: 0 0 14px; font-weight: 900; font-stretch: 62%; font-size: 40px; line-height: 1; }
+  ol { margin: 0 0 22px; padding: 0; list-style: none; counter-reset: paso; }
+  ol li { counter-increment: paso; position: relative; padding: 9px 0 9px 40px; }
+  ol li::before { content: counter(paso); position: absolute; left: 0; top: 3px; width: 26px; text-align: center;
+    font-weight: 900; font-stretch: 62%; font-size: 30px; line-height: 1; color: var(--menta); }
+  .grande { display: block; font-weight: 900; font-stretch: 75%; font-size: 40px; line-height: 1.15; color: var(--menta); font-variant-numeric: tabular-nums; letter-spacing: .03em; }
+  .nota { margin: -8px 0 20px; color: var(--niebla); font-size: 15px; }
+  .listo { display: block; padding: 14px; border-radius: 999px; background: var(--ola); color: var(--noche); text-align: center; font-weight: 800; text-decoration: none; }
+  b.r { font-weight: 700; }
+  footer { margin-top: clamp(14px, 3svh, 40px); color: var(--niebla); font-size: 15px; }
+  footer a { color: var(--menta); }
+
+  /* Televisor y computador: el ecualizador va al lado del titular y la hoja de ayuda, al centro. */
+  /* Televisor y computador: más ancho, y la hoja de ayuda al centro. */
+  @media (min-width: 900px) {
+    main { max-width: 760px; }
+    .ayuda { align-items: center; }
+    .hoja { border-radius: 26px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <a class="marca" href="/"><img src="/icon.svg" alt="">PaloBox</a>
+
+  <section class="hero">
+    <div class="eq" aria-hidden="true"><i></i><i></i><i></i></div>
+    <h1>Tu música,<br>en todas<br>tus pantallas.</h1>
+    <p>Elige tu equipo y empieza a escuchar.</p>
+  </section>
+
+  {{define "android"}}<li><a class="equipo{{if eq .Device "android"}} tuyo{{end}}" href="/apk" download>
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.6 9.48l1.84-3.18a.38.38 0 0 0-.66-.38l-1.86 3.23a11.43 11.43 0 0 0-9.84 0L5.22 5.92a.38.38 0 0 0-.66.38l1.84 3.18A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
+    <div><b>Descargar para Android</b><span>App para el celular{{if .Size}}, {{.Size}}{{end}}</span></div></a>
+    <a class="ayudame" href="#android">¿No se instala?</a></li>{{end}}
+
+  {{define "tv"}}<li><a class="equipo{{if eq .Device "tv"}} tuyo{{end}}" href="#tv">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8"/></svg>
+    <div><b>Instalar en el televisor</b><span>{{if .Code}}Downloader <span class="codigo">{{.Code}}</span>{{else}}Google TV y Android TV{{end}}</span></div></a></li>{{end}}
+
+  {{define "ios"}}<li><a class="equipo{{if eq .Device "ios"}} tuyo{{end}}" href="#iphone">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>
+    <div><b>Instalar en iPhone</b><span>Desde Safari, sin App Store</span></div></a></li>{{end}}
+
+  {{define "web"}}<li><a class="equipo{{if eq .Device "web"}} tuyo{{end}}" href="/">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M1 20h22"/></svg>
+    <div><b>Abrir en el navegador</b><span>En el computador, sin instalar nada</span></div></a></li>{{end}}
+
+  <ul class="equipos">
+    {{if eq .Device "android"}}{{template "android" .}}{{else if eq .Device "tv"}}{{template "tv" .}}{{else if eq .Device "ios"}}{{template "ios" .}}{{else}}{{template "web" .}}{{end}}
+    {{if ne .Device "android"}}{{template "android" .}}{{end}}
+    {{if ne .Device "tv"}}{{template "tv" .}}{{end}}
+    {{if ne .Device "ios"}}{{template "ios" .}}{{end}}
+    {{if ne .Device "web"}}{{template "web" .}}{{end}}
+  </ul>
+
+  <section class="ayuda" id="android"><div class="hoja">
+    <h2>Instalar en Android</h2>
+    <ol>
+      <li>Abre el archivo que se descargó.</li>
+      <li>Si lo pide, permite <b class="r">Instalar apps desconocidas</b>.</li>
+      <li>Toca <b class="r">Instalar</b> y entra con tu usuario.</li>
+    </ol>
+    <p class="nota">¿Tenías PaloBox de Chrome? Desinstala esa.</p>
+    <a class="listo" href="#">Listo</a>
+  </div></section>
+
+  <section class="ayuda" id="tv"><div class="hoja">
+    <h2>Instalar en el televisor</h2>
+    <ol>
+      <li>Instala <b class="r">Downloader</b> desde Google Play.</li>
+      <li>Ábrelo y escribe{{if .Code}} el código<span class="grande">{{.Code}}</span>{{else}}<span class="grande">palobox.dpdns.org/apk</span>{{end}}</li>
+      <li>Toca <b class="r">Instalar</b>.</li>
+    </ol>
+    <p class="nota">Para que se encienda solo: Ajustes › Apps › Acceso especial › Mostrar sobre otras apps › PaloBox.</p>
+    <a class="listo" href="#">Listo</a>
+  </div></section>
+
+  <section class="ayuda" id="iphone"><div class="hoja">
+    <h2>Instalar en iPhone</h2>
+    <ol>
+      <li>Abre <b class="r">palobox.dpdns.org</b> en Safari.</li>
+      <li>Toca <b class="r">Compartir</b> y luego <b class="r">Agregar a inicio</b>.</li>
+    </ol>
+    {{if eq .Device "ios"}}<a class="listo" href="/">Abrir en Safari</a>{{else}}<a class="listo" href="#">Listo</a>{{end}}
+  </div></section>
+
+  <footer>¿Ya la tienes? <a href="/">Abre PaloBox</a></footer>
+</main>
+</body>
+</html>

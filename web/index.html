@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#090D16">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PaloBox">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="preload" href="/app/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<!-- Los módulos se piden todos de una: sin esto cada import se descubre al llegar el anterior y, con
+     latencia alta, abrir la app costaba varias idas y vueltas en fila. Si falta alguno solo se pide más tarde. -->
+<link rel="modulepreload" href="lib.js">
+<link rel="modulepreload" href="nav.js">
+<link rel="modulepreload" href="player.js">
+<link rel="modulepreload" href="session.js">
+<link rel="modulepreload" href="offline.js">
+<link rel="modulepreload" href="music.js">
+<link rel="modulepreload" href="music-views.js">
+<link rel="modulepreload" href="admin.js">
+<link rel="modulepreload" href="tv.js">
+<link rel="modulepreload" href="jam.js">
+<link rel="modulepreload" href="player-queue.js">
+<link rel="modulepreload" href="player-jam.js">
+<link rel="modulepreload" href="player-gestures.js">
+<link rel="modulepreload" href="catalog.js">
+<title>PaloBox</title>
+</head>
+<body>
+
+<!-- Íconos (trazo estilo Lucide). Se usan con <svg><use href="#i-..."/></svg>. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.97a4 4 0 0 0 3.3-1.7l5.46-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.97a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.04a4 4 0 0 1-3.3-1.8l-.36-.45"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 5.5v13a1 1 0 0 0 1.55.83l9.5-6.5a1 1 0 0 0 0-1.66l-9.5-6.5A1 1 0 0 0 5 5.5Z" fill="currentColor" stroke="none"/><rect x="17" y="4" width="3" height="16" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 5.5v13a1 1 0 0 1-1.55.83l-9.5-6.5a1 1 0 0 1 0-1.66l9.5-6.5A1 1 0 0 1 19 5.5Z" fill="currentColor" stroke="none"/><rect x="4" y="4" width="3" height="16" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-repeat-1" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><path d="m16 6 4 14M12 6v14M8 8v12M4 4v16"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><path d="M21 15V6M12 12H3M16 6H3M12 18H3"/><circle cx="18.5" cy="15.5" r="2.5"/></symbol>
+    <symbol id="i-list-plus" viewBox="0 0 24 24"><path d="M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4Z"/><path d="m22 9-6 6M16 9l6 6"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.36a.5.5 0 0 0 .62.62L7 20.66a2 2 0 0 0 .83-.5Z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-cast" viewBox="0 0 24 24"><path d="M5.5 20H8M17 9h.01"/><rect width="10" height="16" x="12" y="4" rx="2"/><path d="M8 6H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h4"/><circle cx="17" cy="15" r="1"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+    <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/></symbol>
+  </defs>
+</svg>
+
+<!-- Arranque: el logo mientras responde la sesión, en vez de una pantalla vacía (session.js lo oculta). -->
+<div id="boot" class="login" aria-hidden="true">
+  <div><img class="logo" src="icon.svg" alt=""><p class="wordmark">Palo<span>Box</span></p></div>
+</div>
+
+<main id="login" class="login" hidden>
+  <div class="login-card">
+    <img class="logo" src="icon.svg" alt="">
+    <h1 class="wordmark">Palo<span>Box</span></h1>
+    <p class="muted tagline">Your Personal Sound Box</p>
+    <form id="login-form" novalidate>
+      <label for="u">Usuario</label>
+      <input id="u" name="name" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+      <label for="p">Contraseña</label>
+      <input id="p" name="pass" type="password" autocomplete="current-password" required>
+      <p id="login-error" class="field-error" role="alert"></p>
+      <button class="btn primary block" id="login-btn">Entrar</button>
+    </form>
+    <div class="install" hidden>
+      <p class="muted"></p>
+      <button class="btn secondary block"><svg><use href="#i-download"/></svg>Instalar PaloBox</button>
+    </div>
+  </div>
+</main>
+
+<!-- Enlace de invitación (#/invitacion/CÓDIGO): la persona define su propia contraseña. -->
+<main id="invite" class="login" hidden>
+  <div class="login-card">
+    <img class="logo" src="icon.svg" alt="">
+    <h1>Crea tu contraseña</h1>
+    <p id="invite-text" class="muted"></p>
+    <form id="invite-form" novalidate hidden>
+      <input id="invite-user" class="sr-only" autocomplete="username" readonly tabindex="-1" aria-hidden="true">
+      <label for="ip1">Contraseña</label>
+      <input id="ip1" type="password" autocomplete="new-password" required>
+      <label for="ip2">Repite la contraseña</label>
+      <input id="ip2" type="password" autocomplete="new-password" required>
+      <p id="invite-error" class="field-error" role="alert"></p>
+      <button class="btn primary block" id="invite-btn">Crear contraseña y entrar</button>
+    </form>
+    <button id="invite-login" class="btn secondary block" hidden>Ir a iniciar sesión</button>
+    <div class="install" hidden>
+      <p class="muted"></p>
+      <button class="btn secondary block"><svg><use href="#i-download"/></svg>Instalar PaloBox</button>
+    </div>
+  </div>
+</main>
+
+<div id="app" hidden>
+  <!-- Barra lateral de Música: solo en escritorio (≥ 900 px). -->
+  <aside id="side" class="side" aria-label="Música" hidden>
+    <a class="side-brand" href="#/musica"><img src="icon.svg" alt=""><span class="wordmark">Palo<span>Box</span></span></a>
+    <nav aria-label="Navegación de música">
+      <a href="#/musica" data-m="inicio"><svg><use href="#i-home"/></svg>Inicio</a>
+      <a href="#/musica/buscar" data-m="buscar"><svg><use href="#i-search"/></svg>Buscar</a>
+    </nav>
+    <div class="side-head">
+      <a href="#/musica/biblioteca" data-m="biblioteca"><svg><use href="#i-library"/></svg>Tu biblioteca</a>
+      <button id="side-new" class="icon-btn" aria-label="Crear playlist"><svg><use href="#i-plus"/></svg></button>
+    </div>
+    <ul id="side-list" class="side-list"></ul>
+  </aside>
+
+  <header class="topbar">
+    <div class="topbar-row">
+      <button id="back" class="btn ghost back" hidden><svg><use href="#i-back"/></svg><span id="back-label"></span></button>
+      <span class="spacer"></span>
+      <button id="jam-link" class="icon-btn" data-act="jam" aria-label="Dispositivos y jam" title="Dispositivos y jam" hidden><svg><use href="#i-cast"/></svg></button>
+      <a id="admin-link" class="icon-btn" href="#/admin" aria-label="Administración" title="Administración" hidden><svg><use href="#i-activity"/></svg></a>
+      <button id="logout" class="icon-btn" aria-label="Cerrar sesión" title="Cerrar sesión"><svg><use href="#i-logout"/></svg></button>
+    </div>
+    <button id="me-btn" class="avatar" aria-label="Menú de la cuenta" aria-haspopup="dialog" hidden></button>
+    <h1 id="title">Música</h1>
+    <p id="subtitle" class="muted"></p>
+    <form id="searchbox" class="searchbox" role="search" hidden>
+      <button type="button" id="search-back" class="icon-btn" aria-label="Cancelar la búsqueda"><svg><use href="#i-back"/></svg></button>
+      <svg aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="search" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" aria-label="Buscar en tu música y lo que hay para descargar, o pegar un enlace">
+      <button type="button" id="search-clear" class="icon-btn small" aria-label="Borrar búsqueda" hidden><svg><use href="#i-x"/></svg></button>
+    </form>
+  </header>
+
+  <main id="view"></main>
+
+  <div id="dock">
+    <div id="toast" role="status" hidden>
+      <div class="toast-row">
+        <svg class="toast-icon"><use href="#i-upload"/></svg>
+        <p id="toast-text"></p>
+        <button id="toast-act" class="btn primary small" hidden></button>
+        <button id="toast-close" class="icon-btn small" aria-label="Cerrar aviso"><svg><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+
+    <section id="player" aria-label="Reproductor" hidden>
+      <span class="player-grip" aria-hidden="true"></span>
+      <div class="player-left">
+        <button id="player-open" class="player-open" aria-label="Abrir reproductor">
+          <span class="cover small" id="player-cover" style="--tc: var(--t-audio)"><svg><use href="#i-music"/></svg></span>
+          <span class="player-text">
+            <span id="now" class="ellipsis"></span>
+            <span id="now-sub" class="muted ellipsis"></span>
+          </span>
+        </button>
+        <button class="icon-btn narrow" data-act="jam" aria-label="Dispositivos y jam"><svg><use href="#i-cast"/></svg></button>
+        <button class="icon-btn like" data-like="" aria-label="Me gusta" aria-pressed="false"><svg><use href="#i-heart"/></svg></button>
+        <!-- Solo en Administración; en el celular se ve al enfocarlo (con el dedo se desliza hacia abajo). -->
+        <button id="player-tuck" class="icon-btn" aria-label="Ocultar reproductor (la música sigue sonando)"><svg><use href="#i-down"/></svg></button>
+      </div>
+      <div class="player-mid">
+        <div class="player-btns">
+          <button class="icon-btn toggle wide" data-act="shuffle" aria-label="Aleatorio" aria-pressed="false"><svg><use href="#i-shuffle"/></svg></button>
+          <button id="prev" class="icon-btn wide" aria-label="Canción anterior"><svg><use href="#i-prev"/></svg></button>
+          <button id="playpause" class="icon-btn play" aria-label="Reproducir"><svg><use href="#i-play"/></svg></button>
+          <button id="next" class="icon-btn wide" aria-label="Siguiente canción"><svg><use href="#i-skip"/></svg></button>
+          <button class="icon-btn toggle wide" data-act="repeat" aria-label="Repetir" aria-pressed="false"><svg><use href="#i-repeat"/></svg></button>
+        </div>
+        <div class="player-seek">
+          <span id="cur" class="muted wide">0:00</span>
+          <input id="seek" class="seek" type="range" min="0" max="1000" value="0" aria-label="Posición de la canción">
+          <span id="dur" class="muted wide">0:00</span>
+        </div>
+      </div>
+      <div class="player-right wide">
+        <button class="icon-btn" data-act="jam" aria-label="Dispositivos y jam"><svg><use href="#i-cast"/></svg></button>
+        <button class="icon-btn" data-act="queue" aria-label="Cola de reproducción"><svg><use href="#i-queue"/></svg></button>
+        <svg class="muted"><use href="#i-volume"/></svg>
+        <input id="volume" class="seek" type="range" min="0" max="100" value="100" aria-label="Volumen">
+      </div>
+    </section>
+    <button id="player-tab" class="player-tab" aria-label="Mostrar reproductor"><svg><use href="#i-music"/></svg></button>
+
+    <p id="offline-bar" role="status">Modo offline</p>
+    <nav id="mtabs" class="tabs" aria-label="Música" hidden>
+      <a href="#/musica" data-m="inicio"><svg><use href="#i-home"/></svg>Inicio</a>
+      <a href="#/musica/buscar" data-m="buscar"><svg><use href="#i-search"/></svg>Buscar</a>
+      <a href="#/musica/biblioteca" data-m="biblioteca"><svg><use href="#i-library"/></svg>Tu biblioteca</a>
+    </nav>
+  </div>
+</div>
+
+<dialog autofocus id="np" aria-label="Reproduciendo">
+  <div class="np-main">
+    <div class="np-bar">
+      <button id="np-close" class="icon-btn" aria-label="Cerrar reproductor"><svg><use href="#i-down"/></svg></button>
+      <p id="np-where" class="muted ellipsis">Reproduciendo</p>
+      <button id="np-more" class="icon-btn" aria-label="Más acciones para esta canción" aria-haspopup="menu"><svg><use href="#i-more"/></svg></button>
+    </div>
+    <div class="cover np-cover" id="np-cover" style="--tc: var(--t-audio)"><svg><use href="#i-music"/></svg></div>
+    <div class="np-head">
+      <div class="np-text">
+        <p id="np-title"></p>
+        <p id="np-sub" class="muted"></p>
+      </div>
+      <button class="icon-btn like" data-like="" aria-label="Me gusta" aria-pressed="false"><svg><use href="#i-heart"/></svg></button>
+    </div>
+    <div>
+      <input id="np-seek" class="seek" type="range" min="0" max="1000" value="0" aria-label="Posición de la canción">
+      <div class="np-times muted"><span id="np-cur">0:00</span><span id="np-dur">0:00</span></div>
+    </div>
+    <div class="np-controls">
+      <button class="icon-btn toggle" data-act="shuffle" aria-label="Aleatorio" aria-pressed="false"><svg><use href="#i-shuffle"/></svg></button>
+      <button id="np-prev" class="icon-btn" aria-label="Canción anterior"><svg><use href="#i-prev"/></svg></button>
+      <button id="np-play" class="icon-btn play-big" aria-label="Reproducir"><svg><use href="#i-play"/></svg></button>
+      <button id="np-next" class="icon-btn" aria-label="Siguiente canción"><svg><use href="#i-skip"/></svg></button>
+      <button class="icon-btn toggle" data-act="repeat" aria-label="Repetir" aria-pressed="false"><svg><use href="#i-repeat"/></svg></button>
+    </div>
+    <div class="np-foot">
+      <button class="icon-btn" data-act="jam" aria-label="Dispositivos y jam"><svg><use href="#i-cast"/></svg></button>
+      <button class="icon-btn" data-act="queue" aria-label="Cola de reproducción"><svg><use href="#i-queue"/></svg></button>
+    </div>
+  </div>
+  <!-- Letra de la canción: aparece al deslizar hacia arriba (web/lyrics.js); solo si la canción tiene. -->
+  <section class="np-lyrics" id="np-lyrics" hidden aria-labelledby="np-lyrics-title">
+    <div class="lyr-head">
+      <h2 id="np-lyrics-title">Letra</h2>
+      <button id="np-lyrics-open" class="icon-btn" aria-label="Ver la letra en pantalla completa"><svg><use href="#i-expand"/></svg></button>
+    </div>
+    <div class="lyr-lines" id="np-lyrics-body"></div>
+  </section>
+</dialog>
+
+<dialog autofocus id="queue" class="panel" aria-labelledby="queue-title">
+  <div class="panel-head" id="queue-head">
+    <span class="sheet-grip" aria-hidden="true"></span>
+    <h2 id="queue-title">Cola</h2>
+    <span class="queue-tools">
+      <button id="queue-clear" class="btn secondary small">Limpiar</button>
+      <button id="queue-edit" class="btn secondary small" aria-pressed="false">Editar</button>
+      <button id="queue-close" class="icon-btn" aria-label="Cerrar cola"><svg><use href="#i-x"/></svg></button>
+    </span>
+  </div>
+  <div id="queue-body"></div>
+  <div id="queue-foot"></div>
+</dialog>
+
+<dialog id="lyrics" aria-labelledby="lyrics-title">
+  <div class="lyr-bar">
+    <button id="lyrics-close" class="icon-btn" aria-label="Cerrar letra"><svg><use href="#i-down"/></svg></button>
+    <div class="lyr-who"><p id="lyrics-title" class="ellipsis"></p><p id="lyrics-sub" class="ellipsis"></p></div>
+  </div>
+  <div class="lyr-lines" id="lyrics-body" tabindex="0"></div>
+  <div class="lyr-foot">
+    <span id="lyrics-cur">0:00</span>
+    <button id="lyrics-play" class="icon-btn play-big" aria-label="Reproducir"><svg><use href="#i-play"/></svg></button>
+    <span id="lyrics-dur">0:00</span>
+  </div>
+</dialog>
+
+<dialog autofocus id="jam" class="panel" aria-labelledby="jam-title">
+  <div class="panel-head">
+    <span class="sheet-grip" aria-hidden="true"></span>
+    <h2 id="jam-title">Dispositivos y jam</h2>
+    <button id="jam-close" class="icon-btn" aria-label="Cerrar"><svg><use href="#i-x"/></svg></button>
+  </div>
+  <div id="jam-body"></div>
+</dialog>
+
+<dialog id="menu" class="menu"><ul id="menu-list" role="menu"></ul></dialog>
+
+<!-- Menú de la cuenta (celular, en Música): entra desde la izquierda al tocar el avatar. -->
+<dialog autofocus id="me" class="panel left" aria-labelledby="me-name">
+  <div class="me-head"><span class="avatar" id="me-avatar" aria-hidden="true"></span><h2 id="me-name" class="ellipsis"></h2></div>
+  <ul id="me-list"></ul>
+</dialog>
+
+<dialog id="ask" class="sheet">
+  <form method="dialog">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text" class="muted"></p>
+    <label for="ask-input" id="ask-label" class="sr-only">Nombre</label>
+    <input id="ask-input" autocomplete="off">
+    <div class="sheet-actions">
+      <button value="" id="ask-cancel" class="btn secondary" formnovalidate>Cancelar</button>
+      <button value="ok" id="ask-ok" class="btn primary">Aceptar</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
