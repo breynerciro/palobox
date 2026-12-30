@@ -45,6 +45,12 @@ func TestLanding(t *testing.T) {
 			t.Errorf("%s: %d, primera sección sin %q", ua, res.StatusCode, want)
 		}
 	}
+	if _, body := get("/app", ""); !strings.Contains(body, "url(/sora.woff2)") {
+		t.Error("la página no usa la letra de la app")
+	}
+	if res, _ := get("/sora.woff2", ""); res.StatusCode != 200 { // la misma de la app, también sin sesión
+		t.Errorf("la letra de la página: %d", res.StatusCode)
+	}
 	apkFile = filepath.Join(t.TempDir(), "palobox.apk")
 	if res, _ := get("/apk", ""); res.StatusCode != 404 {
 		t.Fatalf("sin APK publicada: %d", res.StatusCode)
