@@ -72,7 +72,7 @@ function dragEnd(e) {
   if (mode) swallowUntil = e.timeStamp + 400;
   // Cambia con un cuarto del ancho, o con un gesto rápido corto.
   if (mode === 'x' && up && canGo(-Math.sign(dx)) && (Math.abs(dx) > bar.offsetWidth / 4 || (Math.abs(dx) > 40 && Math.abs(dx) / (e.timeStamp - t) > 0.5))) return swipeTo(-Math.sign(dx));
-  if (mode === 'y' && up && dy > 48) return tuck(true);
+  if (mode === 'y' && up && (dy > 48 || (dy > 24 && dy / (e.timeStamp - t) > 0.5))) return tuck(true); // o un gesto rápido corto: abajo hay poco espacio
   if (mode === 'up' && up && dy < -30) $('#np').showModal();
   slideTo(mode === 'x' ? strip : bar, '', '', 200);
 }

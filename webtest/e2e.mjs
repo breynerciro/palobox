@@ -688,6 +688,32 @@ try {
     await shot('admin-usuarios');
   });
 
+  if (mobile) await step('administración en el celular: el reproductor queda sobre la franja del iPhone y se oculta deslizando', async () => {
+    const inset = (await send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } })).error ? 0 : 34;
+    await js(`const p = await import('/player.js'); p.playAt([arg], 0);`, seed);
+    await until(`document.body.classList.contains('has-player')`, 'el reproductor');
+    // Sin un toque real el navegador puede no dejar sonar, y en pausa el reproductor no se ve en Administración.
+    await js(`document.body.classList.remove('paused'); document.body.classList.add('player-tucked')`);
+    const box = (sel) => js(`const r = document.querySelector(arg).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, h: r.height, gap: innerHeight - r.bottom }`, sel);
+    const ball = await box('#player-tab');
+    must(ball.h > 0 && ball.gap >= inset + 8, `la esfera quedó a ${ball.gap} px del borde`);
+    await shot('admin-esfera');
+    await click('#player-tab');
+    const b = await box('#player');
+    must(b.h > 0 && b.gap >= inset + 8, `el reproductor quedó a ${b.gap} px del borde`);
+    await js(`document.body.classList.remove('paused')`);
+    await shot('admin-reproductor');
+    // El dedo baja desde el centro de la barra y se levanta antes de llegar a la franja.
+    const touch = (type, y) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 120, y }] });
+    await touch('touchStart', b.y);
+    for (let d = 8; d <= 56; d += 8) { await touch('touchMove', b.y + d); await sleep(30); }
+    await touch('touchEnd');
+    await until(`document.body.classList.contains('player-tucked')`, 'que deslizar hacia abajo lo oculte', 3000);
+    await js(`const p = await import('/player.js'); p.audio.pause()`);
+    await send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+    return `a ${b.gap} px del borde`;
+  });
+
   await step('cuentas: invitar, entrar como invitado, desactivar y borrar', async () => {
     const name = 'e2einvitado';
     await api('/api/admin/users/' + name, 'DELETE'); // por si quedó de una corrida anterior
