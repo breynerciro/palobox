@@ -31,15 +31,16 @@
   --ease: cubic-bezier(.2, .8, .2, 1);
   --fast: 120ms;
   --med: 220ms;
-  --sys: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
-  --display: Archivo, var(--sys); /* solo titulares: condensada y pesada, la misma de la página de descarga */
-  /* Seis tamaños y uno fluido para portadas; pesos: 400 texto, 600 énfasis, 800 titulares en Archivo. */
+  /* Una sola familia en toda la app. Las del sistema cubren lo que no trae (japonés, cirílico). */
+  --font: Sora, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  /* Seis tamaños y uno fluido para portadas; pesos: 400 texto, 600 énfasis, 700 titulares. */
   --fs-xs: .75rem; --fs-sm: .875rem; --fs-md: 1rem; --fs-lg: 1.25rem; --fs-xl: 1.5rem; --fs-2xl: 2rem;
   --fs-display: clamp(2rem, 4vw, 3.5rem);
-  font-family: var(--sys);
+  font-family: var(--font);
 }
-/* La entrega el servidor (main.go, /app/archivo.woff2); variable en peso y ancho. */
-@font-face { font-family: Archivo; src: url(/app/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+/* Sora, variable en peso. Los navegadores bajan la segunda solo si aparece una de sus letras (ł, ş, č…). */
+@font-face { font-family: Sora; src: url(sora.woff2) format("woff2"); font-weight: 100 800; font-display: swap; unicode-range: U+0, U+D, U+20-7E, U+A0-FF, U+131, U+152-153, U+1FA, U+2C6, U+2DA, U+2DC, U+300-301, U+303-304, U+308, U+30A, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+2215; }
+@font-face { font-family: Sora; src: url(sora-ext.woff2) format("woff2"); font-weight: 100 800; font-display: swap; unicode-range: U+0, U+D, U+20, U+A0, U+100-123, U+126-130, U+134-137, U+139-13E, U+141-148, U+14A-151, U+154-17E, U+1FA, U+218-21B, U+237, U+300-301, U+303-304, U+308, U+1E80-1E85, U+1E9E, U+1EF2-1EF3, U+2020; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -54,7 +55,9 @@ html { touch-action: pan-x pan-y; }
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background: radial-gradient(120% 55% at 15% 0%, color-mix(in srgb, var(--amb) 55%, transparent), transparent 70%),
     radial-gradient(90% 45% at 100% 8%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 70%); }
-body { font-size: var(--fs-md); line-height: 1.45; -webkit-text-size-adjust: 100%; min-height: 100dvh; }
+body { font-size: var(--fs-md); line-height: 1.45; -webkit-text-size-adjust: 100%; min-height: 100dvh;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } /* como una app: mantener presionado no selecciona texto */
+input, textarea, code { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; } /* lo que se escribe o se copia sí */
 h1, h2, p { margin: 0; }
 h1, h2, h3 { font-weight: 600; }
 a { color: inherit; }
@@ -86,7 +89,7 @@ dialog:focus-visible { outline: none; }
 .btn.block { width: 100%; }
 .btn.primary { background: var(--grad); color: var(--on-accent); }
 /* «PaloBox» como en el logo: Palo en blanco y Box con el degradado. */
-.wordmark { font-weight: 800; letter-spacing: -.03em; }
+.wordmark { font-weight: 700; letter-spacing: -.03em; }
 .tagline { font-weight: 400; letter-spacing: .04em; } /* el lema, como en el logo horizontal */
 .wordmark span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .btn.secondary { background: var(--surface-2); }
@@ -179,6 +182,16 @@ body:not(.scrolled):has(#view .hero) .topbar { background: none; backdrop-filter
 .row-wrap { display: flex; align-items: center; }
 .row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 12px; min-height: 60px;
   background: none; border: 0; font: inherit; color: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+/* La fila entera es la zona de la canción: el botón se extiende por debajo de «me gusta» y los tres puntos, que quedan
+   encima y ocupan todo el alto. El resaltado y el foco se pintan en esa zona, de borde a borde. */
+.row-wrap { position: relative; }
+.row-wrap > .row:not(.static)::after { content: ""; position: absolute; inset: 0; transition: background-color 200ms; }
+.row-wrap > .row:active { background-color: transparent; }
+.row-wrap > .row:not(.static):active::after { background-color: rgb(255 255 255 / .08); transition-duration: 0s; }
+.row-wrap > .row:not(.static):focus-visible { outline: none; }
+.row-wrap > .row:not(.static):focus-visible::after { outline: 3px solid var(--accent); outline-offset: -3px; border-radius: 6px; }
+.row-wrap > :is(.icon-btn, .btn) { position: relative; z-index: 1; }
+html:not(.tv) .row-wrap > .icon-btn { height: auto; align-self: stretch; }
 .row-text { flex: 1; min-width: 0; }
 .row-text p:first-child { font-weight: 600; overflow-wrap: anywhere; }
 .row-text .muted { font-size: var(--fs-sm); }
@@ -204,8 +217,8 @@ body:not(.scrolled):has(#view .hero) .topbar { background: none; backdrop-filter
 /* ---- Tarjetas (artistas y álbumes) ---- */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 12px; padding: 0 var(--gutter); }
 .cards.artists { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
-/* Mantener presionado abre el menú propio (holdMenu): sin la vista previa de Safari, sin arrastrar el enlace ni seleccionar el texto. */
-.card, .quick-tile, .top-result, .card img, .quick-tile img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
+/* Mantener presionado abre el menú propio (holdMenu): sin arrastrar el enlace (la vista previa de Safari y la selección se quitan en body). */
+.card, .quick-tile, .top-result, .card img, .quick-tile img { -webkit-user-drag: none; }
 /* align-self: sin él la fila estira la tarjeta y un <button> centra su contenido: la carátula baja con nombres cortos. */
 .card { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; text-decoration: none; display: block; align-self: start; }
 .card p { font-weight: 600; font-size: var(--fs-sm); margin-top: 8px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -367,7 +380,7 @@ body .chip.find, body.music .chip.find { cursor: text; font-size: var(--fs-md); 
 .empty h2 { font-size: var(--fs-lg); margin-top: 8px; }
 .empty p { max-width: 300px; }
 .empty .btn { margin-top: 12px; }
-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; background: var(--surface-2); padding: 1px 6px; border-radius: 6px; }
+code { font-family: inherit; font-size: .85em; background: var(--surface-2); padding: 1px 6px; border-radius: 6px; }
 
 /* ---- Barra inferior: aviso + reproductor + pestañas ---- */
 #dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; gap: 8px; pointer-events: none; }
@@ -408,7 +421,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .seek::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; opacity: 0; }
 /* Gestos de la barra mini (player.js): a los lados cambia de canción; hacia arriba abre la pantalla completa;
    hacia abajo la oculta, solo en Administración. */
-#player { touch-action: none; -webkit-user-select: none; user-select: none; }
+#player { touch-action: none; }
 .player-grip { display: none; }
 #player-tuck, .player-tab { display: none; }
 body:not(.music) #player-tuck { display: inline-flex; }
@@ -521,11 +534,10 @@ body.buffering :is(#playpause, #np-play)::after { opacity: 1; transition-delay: 
 .sheet h2 { font-size: var(--fs-lg); }
 .sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
 
-/* Titulares en Archivo condensada; filas, subtítulos y botones siguen en la fuente del sistema. Va aquí, después de
-   las reglas de cada titular, para que el peso gane. */
-#title, .hero h1, .section-title, .np-text p:first-child, .wordmark, .lyr-lines :is(p, button):not(.lyr-note) { font-family: var(--display); font-stretch: 75%; font-weight: 800; letter-spacing: -.01em; }
-.section-title :is(span, .section-link) { font-family: var(--sys); font-stretch: normal; }
-#queue .section-title { font-family: var(--sys); font-stretch: normal; font-size: var(--fs-md); font-weight: 600; } /* rótulo pequeño de la cola, igual a .queue-sep */
+/* Titulares: la misma familia, más pesada. Va aquí, después de las reglas de cada titular, para que el peso gane. */
+#title, .hero h1, .section-title, .np-text p:first-child, .wordmark, .lyr-lines :is(p, button):not(.lyr-note) { font-weight: 700; letter-spacing: -.02em; }
+.section-title :is(span, .section-link) { letter-spacing: normal; }
+#queue .section-title { font-size: var(--fs-md); font-weight: 600; letter-spacing: normal; } /* rótulo pequeño de la cola, igual a .queue-sep */
 
 /* Con movimiento reducido no se mueve nada, pero los fundidos de color y opacidad siguen: ayudan a ver qué cambió. */
 @media (prefers-reduced-motion: reduce) {
@@ -682,7 +694,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .lyr-head h2 { font-size: var(--fs-md); font-weight: 600; }
 .lyr-head .icon-btn { background: rgb(0 0 0 / .22); color: #fff; }
 .lyr-lines p, .lyr-lines button { display: block; width: 100%; margin: 0; padding: 0 0 16px; border: 0; background: none; text-align: left;
-  font: inherit; font-size: var(--fs-xl); font-weight: 800; line-height: 1.25; letter-spacing: -.01em; color: #fff; overflow-wrap: anywhere; }
+  font: inherit; font-size: var(--fs-xl); font-weight: 700; line-height: 1.25; letter-spacing: -.01em; color: #fff; overflow-wrap: anywhere; }
 .lyr-lines.synced :is(p, button) { color: rgb(0 0 0 / .82); transition: color .25s; }
 .lyr-lines.synced .sung { color: rgb(255 255 255 / .55); } /* lo ya cantado se apaga: el verso que suena manda */
 .lyr-lines.synced .now { color: #fff; }
@@ -696,7 +708,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .lyr-who p:first-child { font-weight: 600; }
 .lyr-who p + p { font-size: var(--fs-sm); color: rgb(255 255 255 / .8); }
 #lyrics-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 24px 24px 45vh; scrollbar-width: none; }
-#lyrics-body :is(p, button) { font-size: var(--fs-2xl); padding-bottom: 20px; }
+#lyrics-body :is(p, button) { font-size: var(--fs-xl); padding-bottom: 20px; }
 #lyrics-body button { cursor: pointer; }
 .lyr-foot { display: flex; align-items: center; justify-content: space-between; padding: 12px 24px calc(var(--safe-b) + 16px);
   font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: rgb(255 255 255 / .85); background: linear-gradient(transparent, rgb(0 0 0 / .15)); }
@@ -869,12 +881,12 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 
 /* Celulares de menos de 360 px: lo justo para que quepan los mismos textos. */
 @media (max-width: 359px) {
-  body.music .lib-tools { column-gap: 4px; }
+  body.music .lib-tools, body.music .lib-tools .btn { column-gap: 4px; }
   body.music .lib-tools .icon-btn { flex: none; }
   body.music .lib-tools .btn.secondary { padding: 0 8px; }
   .section-head { gap: 8px; }
   .section-head .btn.small { padding: 0 12px; }
-  .meter { padding: 12px 8px; }
+  .meter { padding: 12px 8px; font-size: var(--fs-xs); }
 }
 
 /* ---- Televisor (tv.js pone .tv en <html>) ----
@@ -916,6 +928,9 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .tv .player-open:focus { outline: none; }
 .tv :is(.row, .menu-item) { transition: none; } /* con el control se baja rápido: el foco entra y sale en seco */
 .tv :is(.row, .menu-item):focus { background: rgb(255 255 255 / .12); border-radius: 8px; }
+.tv .row-wrap > .row::after { transition: none; }
+.tv .row-wrap > .row:not(.static):focus { background: none; outline: none; }
+.tv .row-wrap > .row:not(.static):focus::after { background: rgb(255 255 255 / .12); outline: 3px solid #fff; outline-offset: -3px; border-radius: 8px; }
 .tv .seek { height: 28px; }
 .tv .seek::-webkit-slider-runnable-track { height: 5px; }
 .tv .seek::-webkit-slider-thumb { margin-top: -5px; background: #fff; }
@@ -936,7 +951,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .tv #np-where { grid-area: 1 / 1 / 2 / -1; align-self: start; justify-self: start; font-size: var(--fs-md); font-weight: 600; }
 .tv #np .np-cover { grid-area: 2 / 1 / 3 / 4; align-self: end; width: 100%; }
 .tv .np-head { grid-area: 2 / 4 / 3 / -1; align-self: end; gap: 24px; padding-left: 8px; }
-.tv .np-text p:first-child { font-size: var(--fs-display); font-weight: 800; line-height: 1.1; letter-spacing: -.02em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tv .np-text p:first-child { font-size: var(--fs-display); font-weight: 700; line-height: 1.1; letter-spacing: -.02em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .tv #np-sub { margin-top: 8px; font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
 .tv #np div:has(> #np-seek) { grid-area: 3 / 2 / 4 / -1; margin-left: 20px; }
 .tv .np-times { font-size: var(--fs-sm); }

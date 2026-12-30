@@ -243,6 +243,7 @@ try {
   await step('música: inicio, álbum, artista y búsqueda desde la interfaz', async () => {
     await js(`location.hash = '#/musica'`);
     await until(q('#view .quick-tile, #view .card'), 'el inicio de música');
+    await until(`document.fonts.check('400 16px Sora') && document.fonts.check('700 20px Sora')`, 'la letra de la app en la primera pantalla', 5000);
     await shot('musica-inicio');
     must(await js(`return document.querySelectorAll('#mtabs a').length`) === 3, 'la barra inferior de Música debe tener solo Inicio, Buscar y Tu biblioteca');
     // Sin zoom con gesto; y ningún campo bajo 16 px, porque el iPhone acercaría al enfocarlo y ya no se podría alejar.
@@ -257,6 +258,24 @@ try {
     await until(`${q('#view .hero h1')} && ${q('#view .tracks [data-track]')}`, 'la página del álbum');
     must(await js(`return document.querySelector('#view .hero h1').textContent`) === album.name, 'el título del álbum no coincide');
     await shot('musica-album');
+    // Toda la fila responde: cada punto es de la canción, de «me gusta» o de los tres puntos. Y el texto no se selecciona.
+    // (14 px a cada lado: en escritorio la lista tiene las esquinas redondeadas.)
+    const dead = await js(`const w = document.querySelector('#view .tracks .row-wrap'); w.scrollIntoView({ block: 'center' }); const r = w.getBoundingClientRect(); const out = [];
+      for (let y = r.top + 2; y < r.bottom - 1; y += 6) for (let x = r.left + 14; x < r.right - 13; x += 6) if (!document.elementFromPoint(x, y)?.closest('.row, .like, .more')) out.push([Math.round(x - r.left), Math.round(y - r.top)]);
+      return out;`);
+    must(!dead.length, `la fila de la canción tiene ${dead.length} puntos que no responden: ${JSON.stringify(dead.slice(0, 5))}`);
+    must(await js(`return getComputedStyle(document.querySelector('#view .row-text p')).userSelect === 'none' && getComputedStyle(document.querySelector('#search')).userSelect !== 'none'`), 'el texto se puede seleccionar, o el del buscador no');
+    must(await js(`return [...document.fonts].some((f) => f.family === 'Sora' && f.status === 'loaded') && [...document.querySelectorAll('body *')].every((n) => ![...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim()) || getComputedStyle(n).fontFamily.startsWith('Sora'))`), 'la letra de la app no cargó, o algún texto usa otra');
+    // Al presionar se resalta la fila completa, no solo el título. Se suelta fuera de ella para que no suene.
+    const at = await js(`const r = document.querySelector('#view .tracks .row-wrap').getBoundingClientRect(); return { x: r.left + 120, y: r.top + r.height / 2 }`);
+    const mouse = (type, y = at.y) => send('Input.dispatchMouseEvent', { type, x: at.x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    await mouse('mousePressed');
+    await sleep(100);
+    const lit = await js(`const w = document.querySelector('#view .tracks .row-wrap'), c = getComputedStyle(w.querySelector('.row'), '::after'); return { bg: c.backgroundColor, w: parseFloat(c.width), li: w.clientWidth }`);
+    await shot('fila-presionada');
+    await mouse('mouseMoved', at.y + 120);
+    await mouse('mouseReleased', at.y + 120);
+    must(lit.bg !== 'rgba(0, 0, 0, 0)' && Math.abs(lit.w - lit.li) < 2, `al presionar no se resalta toda la fila: ${JSON.stringify(lit)}`);
     await js(`location.hash = '#/musica/artista/' + encodeURIComponent(arg)`, seed.artistPath);
     await until(`${q('#view .hero h1')} && ${q('#view .tracks [data-track]')}`, 'la página del artista');
     await shot('musica-artista');

@@ -177,8 +177,8 @@ func (w noStoreErrors) WriteHeader(code int) {
 }
 
 func main() {
-	// Tipos que Go no trae y que el navegador necesita para reproducir los originales.
-	for ext, t := range map[string]string{".webmanifest": "application/manifest+json", ".webm": "video/webm", ".mp3": "audio/mpeg",
+	// Tipos que Go no trae y que el navegador necesita (la letra, el manifiesto y los audios originales).
+	for ext, t := range map[string]string{".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".webm": "video/webm", ".mp3": "audio/mpeg",
 		".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/ogg"} {
 		mime.AddExtensionType(ext, t)
 	}
